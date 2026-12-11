@@ -1,0 +1,87 @@
+'use strict';
+
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+function subscribe(channel, callback) {
+  if (typeof callback !== 'function') return () => {};
+  const listener = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('axiom', {
+  platform: process.platform,
+
+  // Device discovery & connection (M1)
+  listDevices: () => ipcRenderer.invoke('devices:list'),
+  restartAdb: () => ipcRenderer.invoke('adb:restart'),
+  connect: (serial) => ipcRenderer.invoke('session:connect', serial),
+  disconnect: () => ipcRenderer.invoke('session:disconnect'),
+  getSessionState: () => ipcRenderer.invoke('session:state'),
+
+  // Window controls (M2)
+  setAlwaysOnTop: (flag) => ipcRenderer.invoke('window:always-on-top', flag),
+  toggleFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
+  windowMinimize: () => ipcRenderer.send('window:minimize'),
+  windowMaximize: () => ipcRenderer.send('window:maximize'),
+  windowClose: () => ipcRenderer.send('window:close'),
+
+  // Input & navigation control (M3)
+  sendTouch: (payload) => ipcRenderer.send('control:touch', payload),
+  sendScroll: (payload) => ipcRenderer.send('control:scroll', payload),
+  sendKeycode: (payload) => ipcRenderer.send('control:keycode', payload),
+  sendText: (text) => ipcRenderer.send('control:text', text),
+  pressNav: (action) => ipcRenderer.send('control:nav', action),
+
+  // Screen-off mode (M4)
+  setDisplayPower: (on) => ipcRenderer.invoke('control:display-power', on),
+
+  // Clipboard sync (M5)
+  syncClipboardNow: (paste) => ipcRenderer.invoke('clipboard:sync-now', Boolean(paste)),
+
+  // File transfer & browser (M6)
+  listFiles: (remotePath) => ipcRenderer.invoke('files:list', remotePath),
+  pushFiles: (localPaths, targetFolder) =>
+    ipcRenderer.invoke('files:push', { localPaths, targetFolder }),
+  installApk: (localPath) => ipcRenderer.invoke('files:install-apk', localPath),
+  downloadFile: (remotePath, isDir) =>
+    ipcRenderer.invoke('files:download', { remotePath, isDir }),
+  startDragOut: (remotePath) => ipcRenderer.invoke('files:drag-out', remotePath),
+  cancelTransfer: (transferId) => ipcRenderer.invoke('files:cancel', transferId),
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch (_) {
+      return file && file.path ? file.path : '';
+    }
+  },
+
+  // Wireless (M7)
+  goWireless: (serial) => ipcRenderer.invoke('wireless:go-wireless', serial),
+  pairWireless: (params) => ipcRenderer.invoke('wireless:pair', params),
+  connectWireless: (address) => ipcRenderer.invoke('wireless:connect', address),
+  disconnectWireless: (address) => ipcRenderer.invoke('wireless:disconnect', address),
+  discoverMdns: () => ipcRenderer.invoke('wireless:mdns'),
+  getPairedDevices: () => ipcRenderer.invoke('wireless:paired-list'),
+  removePairedDevice: (address) => ipcRenderer.invoke('wireless:paired-remove', address),
+  cancelAutoReconnect: () => ipcRenderer.invoke('wireless:cancel-reconnect'),
+
+  // Settings (M2-M8)
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+  resetSettings: () => ipcRenderer.invoke('settings:reset'),
+
+  // Events from main process
+  onDevicesChanged: (cb) => subscribe('devices:changed', cb),
+  onAdbError: (cb) => subscribe('adb:error', cb),
+  onSessionState: (cb) => subscribe('session:state-changed', cb),
+  onVideoCodec: (cb) => subscribe('video:codec', cb),
+  onVideoSession: (cb) => subscribe('video:session', cb),
+  onVideoPacket: (cb) => subscribe('video:packet', cb),
+  onVideoError: (cb) => subscribe('video:error', cb),
+  onDisplayPower: (cb) => subscribe('control:display-power-changed', cb),
+  onClipboardSynced: (cb) => subscribe('clipboard:synced', cb),
+  onTransferUpdate: (cb) => subscribe('files:transfer-update', cb),
+  onWirelessReconnect: (cb) => subscribe('wireless:reconnect-status', cb),
+  onWindowState: (cb) => subscribe('window:state-changed', cb),
+});

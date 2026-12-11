@@ -1,0 +1,28 @@
+AXIOM — Third-Party Software Notices and Attribution
+====================================================
+
+AXIOM incorporates and/or bundles the following third-party open-source components:
+
+1. scrcpy-server (v5.0.1)
+   Copyright (C) 2018 Genymobile
+   Copyright (C) 2018-2026 Romain Vimont
+   Project: https://github.com/Genymobile/scrcpy
+   License: Apache License 2.0 (see third_party/scrcpy-LICENSE.txt)
+
+   The unmodified upstream scrcpy-server-v5.0.1 binary is stored in
+   resources/scrcpy-server-v5.0.1 and pushed to the connected Android device
+   at runtime to capture display video and inject input events.
+
+2. Android SDK Platform-Tools (adb)
+   Copyright (C) The Android Open Source Project
+   Project: https://developer.android.com/tools/releases/platform-tools
+   License: Apache License 2.0 and applicable AOSP third-party notices
+            (see third_party/android-platform-tools-NOTICE.txt)
+
+   Bundled per platform in resources/adb/{win,mac,linux}.
+
+3. Electron
+   Copyright (c) Electron contributors
+   Copyright (c) 2013-2026 GitHub Inc.
+   Project: https://www.electronjs.org/
+   License: MIT License

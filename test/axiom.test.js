@@ -1,0 +1,377 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const vm = require('vm');
+const { EventEmitter } = require('events');
+
+const {
+  AdbManager,
+  getAdbPath,
+  escapeShellArg,
+  classifyAdbError,
+  parseDevicesOutput,
+  parseWmSize,
+} = require('../src/main/adb');
+const {
+  SERVER_VERSION,
+  getServerJarPath,
+  generateScid,
+} = require('../src/main/server');
+const { VideoStreamDemuxer, CODEC_ID_H264 } = require('../src/main/video-stream');
+const {
+  ControlChannel,
+  DeviceMessageParser,
+  CONTROL_MSG_TYPE,
+  DEVICE_MSG_TYPE,
+  KEY_ACTION,
+  MOTION_ACTION,
+  ANDROID_KEYCODE,
+  serializeInjectKeycode,
+  serializeInjectText,
+  serializeInjectTouchEvent,
+  serializeInjectScrollEvent,
+  serializeBackOrScreenOn,
+  serializeSetClipboard,
+  serializeSetDisplayPower,
+  serializeRotateDevice,
+} = require('../src/main/control');
+const { ClipboardSync } = require('../src/main/clipboard');
+const { parseLsOutput, normalizeRemotePath } = require('../src/main/files');
+const { parseDeviceIpFromRoute, parseMdnsServices } = require('../src/main/wireless');
+const { SettingsStore, PRESETS } = require('../src/main/settings');
+
+test('M1: bundled resources exist and pinned server matches official SHA-256', async () => {
+  const jarPath = getServerJarPath();
+  assert.ok(fs.existsSync(jarPath), `Expected server jar at ${jarPath}`);
+  assert.equal(SERVER_VERSION, '5.0.1');
+
+  const sha = crypto.createHash('sha256').update(fs.readFileSync(jarPath)).digest('hex');
+  assert.equal(sha, '764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536');
+
+  const adbPath = getAdbPath();
+  assert.ok(fs.existsSync(adbPath), `Expected bundled adb at ${adbPath}`);
+
+  // Verify bundled adb runs cleanly
+  const adb = new AdbManager();
+  const res = await adb.exec(['version']);
+  assert.match(res.stdout, /Android Debug Bridge version/i);
+});
+
+test('M1: random scid, device parser, wm size parser, and friendly ADB errors', () => {
+  const scid = generateScid();
+  assert.match(scid, /^[0-9a-f]{8}$/);
+  assert.ok(parseInt(scid, 16) <= 0x7fffffff);
+
+  const sample = [
+    'List of devices attached',
+    'R5CT12345AB            device product:b0qxxx model:SM_S908B device:b0q transport_id:1',
+    '192.168.1.42:5555      device product:husky model:Pixel_8_Pro device:husky transport_id:2',
+    'ABCD98765              unauthorized transport_id:3',
+    'OFFLINE01              offline transport_id:4',
+  ].join('\n');
+
+  const devices = parseDevicesOutput(sample);
+  assert.equal(devices.length, 4);
+  assert.equal(devices[0].model, 'SM S908B');
+  assert.equal(devices[0].connectionType, 'usb');
+  assert.equal(devices[1].connectionType, 'wifi');
+  assert.equal(devices[2].statusCode, 'UNAUTHORIZED');
+  assert.match(devices[2].friendlyStatus, /Allow/i);
+  assert.equal(devices[3].statusCode, 'OFFLINE');
+
+  assert.deepEqual(parseWmSize('Physical size: 1080x2400\n'), { width: 1080, height: 2400 });
+  assert.deepEqual(
+    parseWmSize('Physical size: 1440x3120\nOverride size: 1080x2340\n'),
+    { width: 1080, height: 2340 }
+  );
+
+  assert.equal(classifyAdbError('error: device unauthorized').code, 'UNAUTHORIZED');
+  assert.equal(classifyAdbError('error: device offline').code, 'OFFLINE');
+  assert.equal(classifyAdbError('error: no devices/emulators found').code, 'NO_DEVICE');
+  assert.equal(
+    classifyAdbError("adb server version (40) doesn't match this client (41)").code,
+    'ADB_CONFLICT'
+  );
+});
+
+test('M1/M2: VideoStreamDemuxer parses v5.0.1 codec, session rotation, config & media packets across fragmented chunks', () => {
+  const demuxer = new VideoStreamDemuxer();
+  const events = [];
+  demuxer.on('codec', (c) => events.push({ kind: 'codec', ...c }));
+  demuxer.on('session', (s) => events.push({ kind: 'session', ...s }));
+  demuxer.on('packet', (p) => events.push({ kind: 'packet', ...p }));
+
+  // 4-byte codec ID "h264"
+  const codecBuf = Buffer.alloc(4);
+  codecBuf.writeUInt32BE(CODEC_ID_H264, 0);
+
+  // 12-byte initial session packet: 1080x2400
+  const sess1 = Buffer.alloc(12);
+  sess1[0] = 0x80;
+  sess1.writeUInt32BE(1080, 4);
+  sess1.writeUInt32BE(2400, 8);
+
+  // Config packet (SPS/PPS Annex B)
+  const spsPayload = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x28, 0xac]);
+  const cfgHdr = Buffer.alloc(12);
+  cfgHdr[0] = 0x40; // config bit (bit 62)
+  cfgHdr.writeUInt32BE(spsPayload.length, 8);
+
+  // Keyframe media packet (PTS = 123456)
+  const kfPayload = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84]);
+  const kfHdr = Buffer.alloc(12);
+  kfHdr.writeBigUInt64BE((1n << 61n) | 123456n, 0);
+  kfHdr.writeUInt32BE(kfPayload.length, 8);
+
+  // Rotation session packet: 2400x1080
+  const sess2 = Buffer.alloc(12);
+  sess2[0] = 0x80;
+  sess2[3] = 0x01; // clientResized
+  sess2.writeUInt32BE(2400, 4);
+  sess2.writeUInt32BE(1080, 8);
+
+  const wire = Buffer.concat([codecBuf, sess1, cfgHdr, spsPayload, kfHdr, kfPayload, sess2]);
+
+  // Feed 3 bytes at a time to stress TCP fragmentation handling
+  for (let i = 0; i < wire.length; i += 3) {
+    demuxer.push(wire.subarray(i, Math.min(wire.length, i + 3)));
+  }
+
+  assert.equal(events.length, 5);
+  assert.equal(events[0].kind, 'codec');
+  assert.equal(events[0].codec, 'h264');
+
+  assert.equal(events[1].kind, 'session');
+  assert.equal(events[1].width, 1080);
+  assert.equal(events[1].height, 2400);
+
+  assert.equal(events[2].kind, 'packet');
+  assert.equal(events[2].isConfig, true);
+  assert.equal(events[2].isKeyFrame, false);
+  assert.deepEqual(events[2].data, spsPayload);
+
+  assert.equal(events[3].kind, 'packet');
+  assert.equal(events[3].isConfig, false);
+  assert.equal(events[3].isKeyFrame, true);
+  assert.equal(events[3].pts, 123456);
+  assert.deepEqual(events[3].data, kfPayload);
+
+  assert.equal(events[4].kind, 'session');
+  assert.equal(events[4].width, 2400);
+  assert.equal(events[4].height, 1080);
+  assert.equal(events[4].clientResized, true);
+});
+
+test('M2: Annex B SPS parser builds exact avc1 codec string', () => {
+  const code = fs.readFileSync(path.join(__dirname, '../src/renderer/decoder.js'), 'utf8');
+  const sandbox = { window: {}, console };
+  vm.runInNewContext(code, sandbox);
+
+  const { buildAvcCodecStringFromAnnexB } = sandbox.window.AxiomDecoder;
+  // High Profile (0x64), constraint 0x00, level 4.0 (0x28)
+  const annexBHigh = new Uint8Array([0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0xac, 0, 0, 0, 1, 0x68, 0xee]);
+  assert.equal(buildAvcCodecStringFromAnnexB(annexBHigh), 'avc1.640028');
+
+  // Constrained Baseline (0x42, 0xe0, 0x1f) with 3-byte start code
+  const annexBBase = new Uint8Array([0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0xda]);
+  assert.equal(buildAvcCodecStringFromAnnexB(annexBBase), 'avc1.42e01f');
+});
+
+test('M3/M4: ControlMessage binary serialization matches scrcpy v5.0.1 spec', () => {
+  const keyBuf = serializeInjectKeycode({
+    action: KEY_ACTION.DOWN,
+    keycode: ANDROID_KEYCODE.HOME,
+    repeat: 0,
+    metastate: 0,
+  });
+  assert.equal(keyBuf.length, 14);
+  assert.equal(keyBuf[0], CONTROL_MSG_TYPE.INJECT_KEYCODE);
+  assert.equal(keyBuf[1], 0);
+  assert.equal(keyBuf.readUInt32BE(2), 3);
+
+  const textBuf = serializeInjectText('Hello AXIOM');
+  assert.equal(textBuf[0], CONTROL_MSG_TYPE.INJECT_TEXT);
+  assert.equal(textBuf.readUInt32BE(1), 11);
+  assert.equal(textBuf.subarray(5).toString('utf8'), 'Hello AXIOM');
+
+  const touchBuf = serializeInjectTouchEvent({
+    action: MOTION_ACTION.DOWN,
+    x: 540,
+    y: 1200,
+    screenWidth: 1080,
+    screenHeight: 2400,
+    pressure: 1.0,
+    actionButton: 1,
+    buttons: 1,
+  });
+  assert.equal(touchBuf.length, 32);
+  assert.equal(touchBuf[0], CONTROL_MSG_TYPE.INJECT_TOUCH_EVENT);
+  assert.equal(touchBuf.readInt32BE(10), 540);
+  assert.equal(touchBuf.readInt32BE(14), 1200);
+  assert.equal(touchBuf.readUInt16BE(18), 1080);
+  assert.equal(touchBuf.readUInt16BE(20), 2400);
+  assert.equal(touchBuf.readUInt16BE(22), 0xffff);
+
+  const scrollBuf = serializeInjectScrollEvent({
+    x: 100,
+    y: 200,
+    screenWidth: 1080,
+    screenHeight: 2400,
+    hscroll: 0,
+    vscroll: 8, // 8/16 = 0.5 -> 0x4000
+    buttons: 0,
+  });
+  assert.equal(scrollBuf.length, 21);
+  assert.equal(scrollBuf[0], CONTROL_MSG_TYPE.INJECT_SCROLL_EVENT);
+  assert.equal(scrollBuf.readInt16BE(15), 16384);
+
+  assert.deepEqual(serializeBackOrScreenOn(KEY_ACTION.DOWN), Buffer.from([4, 0]));
+  assert.deepEqual(serializeSetDisplayPower(false), Buffer.from([10, 0]));
+  assert.deepEqual(serializeSetDisplayPower(true), Buffer.from([10, 1]));
+  assert.deepEqual(serializeRotateDevice(), Buffer.from([11]));
+});
+
+test('M5: ClipboardSync handles bidirectional sync without echo loops and respects toggle', () => {
+  const parser = new DeviceMessageParser();
+  const received = [];
+  parser.on('clipboard', (m) => received.push(m.text));
+
+  const payload = Buffer.from('Copied on Android 📱', 'utf8');
+  const frame = Buffer.alloc(5 + payload.length);
+  frame[0] = DEVICE_MSG_TYPE.CLIPBOARD;
+  frame.writeUInt32BE(payload.length, 1);
+  payload.copy(frame, 5);
+  parser.push(frame.subarray(0, 7));
+  parser.push(frame.subarray(7));
+  assert.deepEqual(received, ['Copied on Android 📱']);
+
+  // Mock socket & electron clipboard
+  const written = [];
+  const mockSocket = new EventEmitter();
+  mockSocket.destroyed = false;
+  mockSocket.writable = true;
+  mockSocket.write = (buf) => written.push(buf);
+
+  let pcClip = 'Initial PC clip';
+  const mockClipboard = {
+    readText: () => pcClip,
+    writeText: (t) => {
+      pcClip = t;
+    },
+  };
+
+  const control = new ControlChannel();
+  control.attach(mockSocket, 1080, 2400);
+
+  const sync = new ClipboardSync(control, mockClipboard);
+  sync.onSessionConnected();
+  sync.setWindowFocused(true);
+
+  // PC clipboard changes -> should send SET_CLIPBOARD to device
+  pcClip = 'Hello from PC';
+  sync.syncNowToPhone(false);
+  assert.equal(written.length, 1);
+  assert.equal(written[0][0], CONTROL_MSG_TYPE.SET_CLIPBOARD);
+
+  // Phone clipboard arrives -> updates PC clipboard without echoing back to phone
+  mockSocket.emit('data', frame);
+  assert.equal(pcClip, 'Copied on Android 📱');
+  sync._syncPcToPhone(false);
+  assert.equal(written.length, 1); // No echo!
+
+  // Turn off clipboard sync -> neither direction syncs
+  sync.setEnabled(false);
+  pcClip = 'Should not sync';
+  sync._syncPcToPhone(false);
+  assert.equal(written.length, 1);
+
+  sync.destroy();
+  control.detach();
+});
+
+test('M6: File listing parser handles spaces, special chars, and symlinks safely', () => {
+  const lsSample = [
+    'total 24',
+    'drwxrwx--- 4 root everybody 4096 2026-04-01 12:34 .',
+    'drwxrwx--- 4 root everybody 4096 2026-04-01 12:34 ..',
+    'drwxrwx--- 2 u0_a1 media_rw 4096 2026-05-10 09:15 My Vacation Photos (2026)',
+    "-rw-rw---- 1 u0_a1 media_rw 1048576 2026-05-11 18:22 report's [final] & draft.pdf",
+    'lrw-r--r-- 1 root root 21 2026-01-01 00:00 sdcard -> /storage/self/primary',
+  ].join('\n');
+
+  const entries = parseLsOutput(lsSample, '/sdcard');
+  assert.equal(entries.length, 3);
+  assert.equal(entries[0].name, 'My Vacation Photos (2026)');
+  assert.equal(entries[0].isDir, true);
+  assert.equal(entries[1].name, "report's [final] & draft.pdf");
+  assert.equal(entries[1].size, 1048576);
+  assert.equal(entries[2].name, 'sdcard');
+  assert.equal(entries[2].isSymlink, true);
+  assert.equal(entries[2].linkTarget, '/storage/self/primary');
+
+  assert.equal(escapeShellArg("/sdcard/it's a test; rm -rf /"), "'/sdcard/it'\\''s a test; rm -rf /'");
+  assert.equal(normalizeRemotePath('/sdcard//Download/'), '/sdcard/Download');
+});
+
+test('M7: Wireless IP extraction and mDNS service parser work accurately', () => {
+  const route = '192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.87\n';
+  assert.equal(parseDeviceIpFromRoute(route), '192.168.1.87');
+
+  const mdns = [
+    'List of discovered mdns services',
+    'adb-R5CT123-abc\t_adb-tls-pairing._tcp\t192.168.1.87:37421',
+    'adb-R5CT123-abc\t_adb-tls-connect._tcp\t192.168.1.87:41905',
+  ].join('\n');
+  const services = parseMdnsServices(mdns);
+  assert.equal(services.length, 2);
+  assert.equal(services[0].kind, 'pairing');
+  assert.equal(services[0].port, 37421);
+  assert.equal(services[1].kind, 'connect');
+  assert.equal(services[1].address, '192.168.1.87:41905');
+});
+
+test('M8: Settings presets, paired devices persistence, security flags, and zero "scrcpy" in UI', () => {
+  const tmpFile = path.join(os.tmpdir(), `axiom-test-settings-${Date.now()}.json`);
+  const store = new SettingsStore(tmpFile);
+  assert.equal(store.get('preset'), 'balanced');
+  assert.equal(store.get('maxSize'), PRESETS.balanced.maxSize);
+  assert.equal(store.get('maxFps'), PRESETS.balanced.maxFps);
+  assert.equal(store.get('bitrateMbps'), PRESETS.balanced.bitrateMbps);
+  assert.equal(store.get('showStats'), false);
+
+  store.update({ preset: 'high' });
+  assert.equal(store.get('maxSize'), 1920);
+  assert.equal(store.get('bitrateMbps'), 16);
+
+  store.update({ preset: 'custom', maxSize: 1600, maxFps: 90, bitrateMbps: 12 });
+  assert.equal(store.get('maxSize'), 1600);
+  assert.equal(store.get('maxFps'), 90);
+
+  store.upsertPairedDevice({ name: 'Pixel 8', host: '192.168.1.42', port: 5555, address: '192.168.1.42:5555' });
+  assert.equal(store.get('pairedDevices').length, 1);
+  fs.unlinkSync(tmpFile);
+
+  // Verify zero mention of "scrcpy" anywhere in renderer UI files
+  const rendererDir = path.join(__dirname, '../src/renderer');
+  for (const file of fs.readdirSync(rendererDir)) {
+    const content = fs.readFileSync(path.join(rendererDir, file), 'utf8');
+    // Ignore technical comment lines in JS, check user-facing text / full HTML & CSS
+    if (file.endsWith('.html') || file.endsWith('.css')) {
+      assert.ok(!/scrcpy/i.test(content), `Found forbidden "scrcpy" string in ${file}`);
+    } else {
+      const stripped = content.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+      assert.ok(!/scrcpy/i.test(stripped), `Found forbidden "scrcpy" string in ${file}`);
+    }
+  }
+
+  // Verify hardened Electron BrowserWindow security settings
+  const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(mainJs, /contextIsolation:\s*true/);
+  assert.match(mainJs, /nodeIntegration:\s*false/);
+  assert.match(mainJs, /sandbox:\s*true/);
+});

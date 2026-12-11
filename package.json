@@ -1,0 +1,111 @@
+{
+  "name": "axiom",
+  "productName": "AXIOM",
+  "version": "1.0.0",
+  "description": "Mirror and fully control your Android device from desktop over USB or Wi-Fi. Built by LONERXONE.",
+  "main": "src/main/main.js",
+  "author": "LONERXONE",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/LONERXONE-ops/axiom",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LONERXONE-ops/axiom.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --enable-logging",
+    "test": "node --test test/*.test.js",
+    "build": "electron-builder",
+    "build:win": "electron-builder --win nsis",
+    "build:mac": "electron-builder --mac dmg",
+    "build:linux": "electron-builder --linux AppImage",
+    "dist": "electron-builder --publish never"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.lonerxone.axiom",
+    "productName": "AXIOM",
+    "copyright": "Copyright © 2026 LONERXONE",
+    "asar": true,
+    "files": [
+      "src/**/*",
+      "third_party/**/*",
+      "LICENSE",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/scrcpy-server-v5.0.1",
+        "to": "scrcpy-server-v5.0.1"
+      },
+      {
+        "from": "resources/icons",
+        "to": "icons"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "resources/icons/icon.png",
+      "extraResources": [
+        {
+          "from": "resources/adb/win",
+          "to": "adb/win"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AXIOM"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "icon": "resources/icons/icon.png",
+      "extraResources": [
+        {
+          "from": "resources/adb/mac",
+          "to": "adb/mac"
+        }
+      ]
+    },
+    "linux": {
+      "category": "Utility",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "resources/icons/icon.png",
+      "extraResources": [
+        {
+          "from": "resources/adb/linux",
+          "to": "adb/linux"
+        }
+      ]
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "LONERXONE-ops",
+      "repo": "axiom"
+    }
+  }
+}

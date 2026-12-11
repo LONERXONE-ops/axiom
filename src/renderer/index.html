@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AXIOM</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Top Bar (M8) -->
+      <header class="topbar" role="banner">
+        <div class="topbar-left">
+          <div class="brand" aria-label="AXIOM by LONERXONE">
+            <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="20" height="20" rx="5.5" stroke="currentColor" stroke-width="1.8" />
+              <path d="M12 6.2 17.2 17.2H14.5L13.3 14.5H10.7L9.5 17.2H6.8L12 6.2Z" fill="currentColor" />
+              <path d="M11.3 12.6H12.7L12 10.7L11.3 12.6Z" fill="#0D0F14" />
+            </svg>
+            <span class="brand-wordmark">AXIOM</span>
+          </div>
+
+          <div class="topbar-divider" aria-hidden="true"></div>
+
+          <!-- Device Picker (M1 + M8 multi-device) -->
+          <div class="device-selector-wrap">
+            <span id="status-dot" class="status-dot is-idle" aria-hidden="true"></span>
+            <label for="device-select" class="sr-only">Connected Android device</label>
+            <select id="device-select" class="device-select" aria-label="Select Android device">
+              <option value="">No device detected</option>
+            </select>
+            <span id="conn-type-badge" class="conn-badge" hidden>
+              <span id="conn-type-icon" aria-hidden="true"></span>
+              <span id="conn-type-text">USB</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <span id="status-label" class="status-text">Disconnected</span>
+
+          <div class="topbar-actions">
+            <button
+              type="button"
+              id="btn-pin"
+              class="icon-btn"
+              title="Always on top"
+              aria-label="Toggle always on top"
+              aria-pressed="false"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65">
+                <path d="M12.5 3.5 16.5 7.5 14 10l-1.2-.2-2.6 2.6.2 2.1-1.5 1.5-2.7-2.7L3.5 16l2.7-2.7-2.7-2.7 1.5-1.5 2.1.2 2.6-2.6L9.5 5.5 12.5 3.5Z" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              id="btn-fullscreen"
+              class="icon-btn"
+              title="Fullscreen (F11)"
+              aria-label="Toggle fullscreen"
+              aria-pressed="false"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65">
+                <path d="M3.5 7.5V4a.5.5 0 0 1 .5-.5h3.5M12.5 3.5H16a.5.5 0 0 1 .5.5v3.5M16.5 12.5V16a.5.5 0 0 1-.5.5h-3.5M7.5 16.5H4a.5.5 0 0 1-.5-.5v-3.5" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              id="btn-wireless"
+              class="btn btn-secondary btn-sm"
+              title="Wireless connection & pairing"
+            >
+              <svg class="btn-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
+                <path d="M3.2 7.8a10 10 0 0 1 13.6 0M5.8 10.6a6.4 6.4 0 0 1 8.4 0M8.5 13.4a2.4 2.4 0 0 1 3 0" />
+                <circle cx="10" cy="15.8" r="1" fill="currentColor" stroke="none" />
+              </svg>
+              <span>Wireless</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-files"
+              class="btn btn-secondary btn-sm"
+              title="Toggle Phone Files panel"
+              aria-pressed="false"
+            >
+              <svg class="btn-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
+                <path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.5l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5v-9Z" />
+              </svg>
+              <span>Files</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-settings"
+              class="icon-btn"
+              title="Settings"
+              aria-label="Open settings"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="10" cy="10" r="2.7" />
+                <path d="M10 2.5v2M10 15.5v2M3.5 10h-1M17.5 10h-1M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" />
+              </svg>
+            </button>
+
+            <!-- Single Dominant CTA (VIXEN Law 2) -->
+            <button type="button" id="btn-connect" class="btn btn-primary btn-sm">Connect</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Workspace Body -->
+      <div class="workspace">
+        <!-- Left Side Control Rail (M3 + M4 + M7) -->
+        <aside class="side-rail" aria-label="Device controls">
+          <div class="rail-group" role="group" aria-label="Navigation">
+            <button type="button" class="rail-btn" data-nav="back" disabled aria-label="Back" data-tooltip="Back">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M12.8 4.5 7.2 10l5.6 5.5" />
+              </svg>
+              <span class="rail-label">Back</span>
+            </button>
+
+            <button type="button" class="rail-btn" data-nav="home" disabled aria-label="Home" data-tooltip="Home">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75">
+                <circle cx="10" cy="10" r="5.2" />
+              </svg>
+              <span class="rail-label">Home</span>
+            </button>
+
+            <button type="button" class="rail-btn" data-nav="recents" disabled aria-label="Recents" data-tooltip="Recents">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75">
+                <rect x="4.8" y="4.8" width="10.4" height="10.4" rx="2" />
+              </svg>
+              <span class="rail-label">Apps</span>
+            </button>
+          </div>
+
+          <div class="rail-sep" aria-hidden="true"></div>
+
+          <div class="rail-group" role="group" aria-label="Hardware">
+            <button type="button" class="rail-btn" data-nav="volumeUp" disabled aria-label="Volume up" data-tooltip="Volume Up">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M3.5 8v4h3l3.8 3.2V4.8L6.5 8h-3Z" />
+                <path d="M14.5 7.5v5M12 10h5" />
+              </svg>
+              <span class="rail-label">Vol +</span>
+            </button>
+
+            <button type="button" class="rail-btn" data-nav="volumeDown" disabled aria-label="Volume down" data-tooltip="Volume Down">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M3.5 8v4h3l3.8 3.2V4.8L6.5 8h-3Z" />
+                <path d="M12.5 10h4.5" />
+              </svg>
+              <span class="rail-label">Vol −</span>
+            </button>
+
+            <button type="button" class="rail-btn" data-nav="power" disabled aria-label="Power" data-tooltip="Power">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M10 3.2v6.2M6.2 5.7a6 6 0 1 0 7.6 0" />
+              </svg>
+              <span class="rail-label">Power</span>
+            </button>
+
+            <button type="button" class="rail-btn" data-nav="rotate" disabled aria-label="Rotate screen" data-tooltip="Rotate">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M15.8 8.5A6.2 6.2 0 0 0 5.3 5.8M4.2 11.5a6.2 6.2 0 0 0 10.5 2.7" />
+                <path d="M15.8 4.8v3.7h-3.7M4.2 15.2v-3.7h3.7" />
+              </svg>
+              <span class="rail-label">Rotate</span>
+            </button>
+          </div>
+
+          <div class="rail-sep" aria-hidden="true"></div>
+
+          <div class="rail-group" role="group" aria-label="Display mode">
+            <button
+              type="button"
+              id="btn-screen-off"
+              class="rail-btn"
+              disabled
+              aria-label="Turn phone screen off"
+              aria-pressed="false"
+              data-tooltip="Phone Screen Off"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M3.2 3.2 16.8 16.8" />
+                <path d="M6.4 4.2h7.2A1.4 1.4 0 0 1 15 5.6v7.4M13.6 15.8H6.4A1.4 1.4 0 0 1 5 14.4V7" />
+              </svg>
+              <span class="rail-label">Dark</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-go-wireless-rail"
+              class="rail-btn"
+              disabled
+              aria-label="Switch USB device to Wi-Fi"
+              data-tooltip="Go Wireless"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M3.2 7.8a10 10 0 0 1 13.6 0M5.8 10.6a6.4 6.4 0 0 1 8.4 0M8.5 13.4a2.4 2.4 0 0 1 3 0" />
+                <circle cx="10" cy="15.8" r="1" fill="currentColor" stroke="none" />
+              </svg>
+              <span class="rail-label">Wi-Fi</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Center Mirror Stage (M2) -->
+        <main id="stage" class="mirror-stage" role="main">
+          <!-- Reconnect Banner (M7) -->
+          <div id="reconnect-banner" class="stage-banner" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="reconnect-text">Reconnecting to wireless device…</span>
+            <button type="button" id="btn-cancel-reconnect" class="btn btn-secondary btn-xs">Cancel</button>
+          </div>
+
+          <!-- Screen-off Indicator Banner (M4) -->
+          <div id="screen-off-banner" class="stage-banner is-info" hidden>
+            <span>Phone physical screen is off — mirroring & control active.</span>
+            <button type="button" id="btn-wake-screen" class="btn btn-secondary btn-xs">Wake screen</button>
+          </div>
+
+          <!-- FPS + Latency Overlay (M2, hidden by default) -->
+          <div id="stats-hud" class="stats-hud tabular" hidden aria-live="off">
+            <span id="hud-fps">0 fps</span>
+            <span class="hud-sep">·</span>
+            <span id="hud-latency">0 ms</span>
+            <span class="hud-sep">·</span>
+            <span id="hud-res">—</span>
+          </div>
+
+          <!-- Empty / Ready / Error State Card -->
+          <section id="empty-state" class="empty-state" aria-live="polite">
+            <div class="empty-card">
+              <div id="empty-icon" class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <rect x="11" y="4" width="18" height="32" rx="3.5" />
+                  <path d="M17.5 32h5M16 8h8" />
+                </svg>
+              </div>
+              <h1 id="empty-title" class="empty-title">Connect an Android device</h1>
+              <p id="empty-desc" class="empty-desc">
+                Plug in your phone via USB with USB debugging enabled, or pair over Wi-Fi.
+              </p>
+
+              <!-- Multi-device quick picker cards when > 0 devices detected -->
+              <div id="device-cards" class="device-cards" hidden></div>
+
+              <div id="empty-actions" class="empty-actions">
+                <button type="button" id="btn-empty-refresh" class="btn btn-secondary">Refresh devices</button>
+                <button type="button" id="btn-empty-wireless" class="btn btn-secondary">Connect over Wi-Fi</button>
+                <button type="button" id="btn-empty-restart-adb" class="btn btn-secondary" hidden>Restart ADB</button>
+                <button type="button" id="btn-empty-guide" class="btn btn-ghost">3-step setup guide</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Mirroring Canvas Frame -->
+          <div id="canvas-frame" class="canvas-frame" hidden>
+            <canvas id="mirror-canvas" tabindex="0" aria-label="Mirrored Android screen"></canvas>
+          </div>
+
+          <!-- Drag-and-Drop Upload Overlay (M6) -->
+          <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
+            <div class="drop-box">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M18 24V8m0 0-6 6m6-6 6 6M6 25v2.5A2.5 2.5 0 0 0 8.5 30h19a2.5 2.5 0 0 0 2.5-2.5V25" />
+              </svg>
+              <p class="drop-title">Drop files or folders to send to phone</p>
+              <p id="drop-target-label" class="drop-sub">Destination: /sdcard/Download</p>
+            </div>
+          </div>
+        </main>
+
+        <!-- Right Collapsible Phone Files Panel (M6) -->
+        <aside id="files-panel" class="files-panel" aria-label="Phone Files" aria-hidden="true">
+          <div class="files-header">
+            <h2 class="files-title">Phone Files</h2>
+            <div class="files-header-actions">
+              <button type="button" id="files-refresh" class="icon-btn icon-btn-sm" title="Refresh folder" aria-label="Refresh folder">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                  <path d="M16 10a6 6 0 1 1-1.6-4.1M16 4v3.2h-3.2" />
+                </svg>
+              </button>
+              <button type="button" id="files-close" class="icon-btn icon-btn-sm" title="Close panel" aria-label="Close Phone Files">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                  <path d="M5 5l10 10M15 5 5 15" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="files-controls">
+            <label for="files-sort" class="sr-only">Sort files by</label>
+            <select id="files-sort" class="select-sm">
+              <option value="name">Sort: Name</option>
+              <option value="date">Sort: Date</option>
+              <option value="size">Sort: Size</option>
+            </select>
+            <button type="button" id="files-sort-dir" class="btn btn-secondary btn-xs" aria-label="Sort order: ascending">
+              Asc
+            </button>
+          </div>
+
+          <nav id="files-breadcrumbs" class="files-breadcrumbs" aria-label="Current folder path"></nav>
+
+          <div id="files-list" class="files-list" role="list"></div>
+
+          <div class="files-hint">Drag any file out to your desktop, or click Download.</div>
+
+          <div id="transfers-tray" class="transfers-tray" hidden aria-live="polite"></div>
+        </aside>
+      </div>
+
+      <!-- Floating Transfers Tray when Files panel is collapsed -->
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    </div>
+
+    <!-- Modals -->
+    <div id="settings-modal" class="modal-root" hidden aria-hidden="true"></div>
+    <div id="onboarding-modal" class="modal-root" hidden aria-hidden="true"></div>
+    <div id="wireless-modal" class="modal-root" hidden aria-hidden="true"></div>
+    <div id="apk-modal" class="modal-root" hidden aria-hidden="true"></div>
+
+    <script src="./decoder.js"></script>
+    <script src="./input.js"></script>
+    <script src="./files-panel.js"></script>
+    <script src="./settings-view.js"></script>
+    <script src="./onboarding.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
