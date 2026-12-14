@@ -386,9 +386,57 @@ test('M8: Settings presets, paired devices persistence, security flags, and zero
   assert.ok(fs.existsSync(path.join(__dirname, '../resources/icons/icon.ico')));
   assert.ok(fs.existsSync(path.join(__dirname, '../src/renderer/assets/logo-cutout.png')));
 
-  // Verify hardened Electron BrowserWindow security settings
+  // Verify hardened Electron BrowserWindow security & transparent click-through settings
   const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   assert.match(mainJs, /contextIsolation:\s*true/);
   assert.match(mainJs, /nodeIntegration:\s*false/);
   assert.match(mainJs, /sandbox:\s*true/);
+  assert.match(mainJs, /transparent:\s*useTransparent/);
+  assert.match(mainJs, /setIgnoreMouseEvents\(true,\s*\{\s*forward:\s*true\s*\}\)/);
+  assert.match(mainJs, /disp\.workArea/);
+  assert.match(mainJs, /window:clean-close/);
+});
+
+test('M1: DeviceServerSession.start() cleans up forward tunnel if server exits early', async () => {
+  const { DeviceServerSession } = require('../src/main/server');
+  let forwardRemoved = false;
+  let spawnedArgs = null;
+
+  const mockAdb = {
+    getScreenSize: async () => ({ width: 720, height: 1600 }),
+    exec: async () => ({ stdout: '', stderr: '' }),
+    forward: async () => {},
+    removeForward: async () => {
+      forwardRemoved = true;
+    },
+    spawn: (args) => {
+      spawnedArgs = args;
+      const proc = new EventEmitter();
+      proc.stdout = new EventEmitter();
+      proc.stderr = new EventEmitter();
+      proc.kill = () => {};
+      setTimeout(() => {
+        proc.stderr.emit('data', Buffer.from('Simulated early abort'));
+        proc.emit('close', 134);
+      }, 20);
+      return proc;
+    },
+  };
+
+  const session = new DeviceServerSession(mockAdb);
+  await assert.rejects(
+    () => session.start('MOCK123', { maxSize: 1280, maxFps: 60, bitrateMbps: 8 }),
+    /Simulated early abort|exited/i
+  );
+  assert.equal(forwardRemoved, true, 'Expected adb forward tunnel to be removed on early server exit');
+  assert.equal(session.serial, null);
+  assert.equal(session.localPort, null);
+
+  // Guard Samsung MediaCodec /proc/self/cmdline length constraint (< 180 chars for app_process cmdline)
+  const appProcessIdx = spawnedArgs.indexOf('app_process');
+  const cmdline = spawnedArgs.slice(appProcessIdx).join(' ');
+  assert.ok(
+    cmdline.length < 180,
+    `Expected short app_process cmdline for Samsung safety, got ${cmdline.length} chars: ${cmdline}`
+  );
 });

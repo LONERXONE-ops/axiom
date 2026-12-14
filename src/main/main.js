@@ -2,7 +2,16 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, clipboard, dialog, nativeImage, screen } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  clipboard,
+  dialog,
+  nativeImage,
+  screen,
+  systemPreferences,
+} = require('electron');
 
 const { SettingsStore } = require('./settings');
 const { AdbManager, isWirelessSerial, getResourcesBaseDir } = require('./adb');
@@ -33,6 +42,9 @@ let activeSessionInfo = {
 };
 
 let manualDisconnect = false;
+let transparencySupported = true;
+let windowDragState = null;
+let lastGutterSide = 'right';
 
 function sendToRenderer(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
@@ -75,32 +87,92 @@ function getDragIcon() {
   );
 }
 
-function getClampedWorkArea() {
+function getCurrentDisplayWorkArea() {
   try {
-    const disp = mainWindow
+    const disp = mainWindow && !mainWindow.isDestroyed()
       ? screen.getDisplayMatching(mainWindow.getBounds())
       : screen.getPrimaryDisplay();
-    return disp.workAreaSize;
-  } catch (_) {
-    return { width: 1440, height: 900 };
+    if (disp && disp.workArea) {
+      return {
+        x: disp.workArea.x,
+        y: disp.workArea.y,
+        width: disp.workArea.width,
+        height: disp.workArea.height,
+      };
+    }
+  } catch (_) {}
+  return { x: 0, y: 0, width: 1440, height: 900 };
+}
+
+function clampBoundsToWorkArea(bounds, workArea) {
+  const maxW = Math.max(320, workArea.width - 16);
+  const maxH = Math.max(500, workArea.height - 16);
+  const width = Math.max(320, Math.min(maxW, Math.round(bounds.width)));
+  const height = Math.max(500, Math.min(maxH, Math.round(bounds.height)));
+  const minX = workArea.x;
+  const maxX = workArea.x + workArea.width - width;
+  const minY = workArea.y;
+  const maxY = workArea.y + workArea.height - height;
+  const x = Math.max(minX, Math.min(maxX, Math.round(bounds.x)));
+  const y = Math.max(minY, Math.min(maxY, Math.round(bounds.y)));
+  return { x, y, width, height };
+}
+
+function computePreferredGutterSide(bounds, workArea) {
+  const spaceRight = (workArea.x + workArea.width) - (bounds.x + bounds.width);
+  const spaceLeft = bounds.x - workArea.x;
+  // Flip to left when right side is tight near screen edge and left has more room
+  if (lastGutterSide === 'right') {
+    if (spaceRight < 96 && spaceLeft > spaceRight + 40) {
+      lastGutterSide = 'left';
+    }
+  } else if (spaceLeft < 96 && spaceRight > spaceLeft + 40) {
+    lastGutterSide = 'right';
   }
+  return lastGutterSide;
+}
+
+function detectTransparencySupport() {
+  if (process.platform === 'win32') {
+    try {
+      if (systemPreferences && typeof systemPreferences.isAeroGlassEnabled === 'function') {
+        return systemPreferences.isAeroGlassEnabled();
+      }
+    } catch (_) {}
+    return true;
+  }
+  if (process.platform === 'linux') {
+    // Allow transparent windows when running under Wayland/compositor; fallback if disabled
+    if (process.env.AXIOM_NO_TRANSPARENCY === '1') return false;
+    return true;
+  }
+  return true;
 }
 
 function createWindow() {
   const settings = settingsStore.getAll();
-  const workArea = getClampedWorkArea();
-  const initHeight = Math.min(820, Math.max(600, workArea.height - 64));
-  const initWidth = 448;
+  const workArea = getCurrentDisplayWorkArea();
+  const initHeight = Math.min(780, Math.max(580, workArea.height - 80));
+  const initWidth = 446; // Phone cutout (~344px) + floating logo gutter (~90px) + padding
+  const startX = workArea.x + Math.round((workArea.width - initWidth) / 2);
+  const startY = workArea.y + Math.round((workArea.height - initHeight) / 2);
 
-  mainWindow = new BrowserWindow({
+  transparencySupported = detectTransparencySupport();
+
+  const buildWindowOpts = (useTransparent) => ({
+    x: startX,
+    y: startY,
     width: initWidth,
     height: initHeight,
     minWidth: 320,
-    minHeight: 520,
-    backgroundColor: '#000000',
+    minHeight: 500,
+    transparent: useTransparent,
+    backgroundColor: useTransparent ? '#00000000' : '#000000',
+    hasShadow: false,
     title: 'AXIOM',
     icon: getAppIcon(),
     frame: false,
+    resizable: true,
     autoHideMenuBar: true,
     alwaysOnTop: Boolean(settings.alwaysOnTop),
     show: false,
@@ -114,6 +186,13 @@ function createWindow() {
       webviewTag: false,
     },
   });
+
+  try {
+    mainWindow = new BrowserWindow(buildWindowOpts(transparencySupported));
+  } catch (_) {
+    transparencySupported = false;
+    mainWindow = new BrowserWindow(buildWindowOpts(false));
+  }
 
   if (process.platform === 'darwin' && app.dock) {
     const dockIcon = getAppIcon();
@@ -136,6 +215,21 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    const wa = getCurrentDisplayWorkArea();
+    const side = computePreferredGutterSide(mainWindow.getBounds(), wa);
+    sendToRenderer('window:state-changed', {
+      fullscreen: mainWindow.isFullScreen(),
+      alwaysOnTop: mainWindow.isAlwaysOnTop(),
+      transparent: transparencySupported,
+      gutterSide: side,
+    });
+  });
+
+  mainWindow.on('moved', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const wa = getCurrentDisplayWorkArea();
+    const side = computePreferredGutterSide(mainWindow.getBounds(), wa);
+    sendToRenderer('window:gutter-side', { gutterSide: side });
   });
 
   mainWindow.on('focus', () => {
@@ -418,29 +512,83 @@ function registerServicesAndIpc() {
     return { ok: true, fullscreen: next };
   });
 
-  ipcMain.handle('window:set-layout-size', (_event, { width, height }) => {
+  ipcMain.handle('window:set-layout-size', (_event, { width, height, anchorSide }) => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
-    if (mainWindow.isFullScreen() || mainWindow.isMaximized()) return { ok: false };
-    const workArea = getClampedWorkArea();
+    if (mainWindow.isFullScreen() || mainWindow.isMaximized()) {
+      return { ok: false, gutterSide: lastGutterSide };
+    }
+    const workArea = getCurrentDisplayWorkArea();
     const cur = mainWindow.getBounds();
-    const targetW = Math.max(
-      320,
-      Math.min(workArea.width - 32, Math.round(Number(width) || cur.width))
+    const nextW = Math.round(Number(width) || cur.width);
+    const nextH = Math.round(Number(height) || cur.height);
+
+    // When gutter is on the left, keep the phone (right side) visually anchored!
+    const side = anchorSide || lastGutterSide;
+    const rawX = side === 'left' ? cur.x + (cur.width - nextW) : cur.x;
+    const clamped = clampBoundsToWorkArea(
+      { x: rawX, y: cur.y, width: nextW, height: nextH },
+      workArea
     );
-    const targetH = Math.max(
-      520,
-      Math.min(workArea.height - 32, Math.round(Number(height) || cur.height))
-    );
-    // Keep top-left anchored inside screen bounds so the phone stays steady when revealing controls
-    const nextX = Math.max(0, Math.min(cur.x, workArea.width - targetW));
-    const nextY = Math.max(0, Math.min(cur.y, workArea.height - targetH));
-    mainWindow.setBounds({ x: nextX, y: nextY, width: targetW, height: targetH }, true);
-    return { ok: true, width: targetW, height: targetH };
+    mainWindow.setBounds(clamped, false);
+    const resolvedSide = computePreferredGutterSide(clamped, workArea);
+    return {
+      ok: true,
+      width: clamped.width,
+      height: clamped.height,
+      gutterSide: resolvedSide,
+      transparent: transparencySupported,
+    };
   });
 
   ipcMain.handle('window:get-bounds', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return { width: 448, height: 800 };
-    return mainWindow.getBounds();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { x: 0, y: 0, width: 446, height: 760, gutterSide: lastGutterSide, transparent: transparencySupported };
+    }
+    const b = mainWindow.getBounds();
+    const wa = getCurrentDisplayWorkArea();
+    return {
+      ...b,
+      gutterSide: computePreferredGutterSide(b, wa),
+      transparent: transparencySupported,
+    };
+  });
+
+  ipcMain.on('window:set-ignore-mouse', (_event, ignore) => {
+    if (!mainWindow || mainWindow.isDestroyed() || !transparencySupported) return;
+    if (ignore) {
+      mainWindow.setIgnoreMouseEvents(true, { forward: true });
+    } else {
+      mainWindow.setIgnoreMouseEvents(false);
+    }
+  });
+
+  ipcMain.on('window:drag-start', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isFullScreen() || mainWindow.isMaximized()) return;
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = mainWindow.getBounds();
+    windowDragState = {
+      startCursorX: cursor.x,
+      startCursorY: cursor.y,
+      startWinX: bounds.x,
+      startWinY: bounds.y,
+    };
+  });
+
+  ipcMain.on('window:drag-move', () => {
+    if (!windowDragState || !mainWindow || mainWindow.isDestroyed()) return;
+    const cursor = screen.getCursorScreenPoint();
+    const nextX = windowDragState.startWinX + (cursor.x - windowDragState.startCursorX);
+    const nextY = windowDragState.startWinY + (cursor.y - windowDragState.startCursorY);
+    mainWindow.setPosition(Math.round(nextX), Math.round(nextY), false);
+  });
+
+  ipcMain.on('window:drag-end', () => {
+    windowDragState = null;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const wa = getCurrentDisplayWorkArea();
+    const side = computePreferredGutterSide(mainWindow.getBounds(), wa);
+    sendToRenderer('window:gutter-side', { gutterSide: side });
   });
 
   ipcMain.on('window:minimize', () => mainWindow && mainWindow.minimize());
@@ -449,7 +597,27 @@ function registerServicesAndIpc() {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     else mainWindow.maximize();
   });
-  ipcMain.on('window:close', () => mainWindow && mainWindow.close());
+  ipcMain.handle('window:clean-close', async () => {
+    try {
+      if (serverSession && serverSession.active) {
+        await disconnectSession(true);
+      }
+    } catch (_) {}
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.close();
+    }
+    return { ok: true };
+  });
+  ipcMain.on('window:close', async () => {
+    try {
+      if (serverSession && serverSession.active) {
+        await disconnectSession(true);
+      }
+    } catch (_) {}
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.close();
+    }
+  });
 
   // Input control (M3) — fire-and-forget IPC for minimum latency
   ipcMain.on('control:touch', (_event, payload) => {

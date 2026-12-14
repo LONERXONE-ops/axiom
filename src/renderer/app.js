@@ -3,29 +3,22 @@
 (function initAxiomApp() {
   const el = {
     app: document.getElementById('app'),
+    phoneCutout: document.getElementById('phone-cutout'),
+    phoneDragBezel: document.getElementById('phone-drag-bezel'),
+    phoneConnChip: document.getElementById('phone-conn-chip'),
+    phoneConnText: document.getElementById('phone-conn-text'),
+    stage: document.getElementById('stage'),
+    logoFloater: document.getElementById('logo-floater'),
+    bubblesCluster: document.getElementById('bubbles-cluster'),
+    bubConnect: document.getElementById('bub-connect'),
+    bubScreenOff: document.getElementById('bub-screen-off'),
+    bubFiles: document.getElementById('bub-files'),
+    bubWireless: document.getElementById('bub-wireless'),
     devicePickerWrap: document.getElementById('device-picker-wrap'),
     deviceSelect: document.getElementById('device-select'),
     statusDot: document.getElementById('status-dot'),
     statusLabel: document.getElementById('status-label'),
-    connTypeBadge: document.getElementById('conn-type-badge'),
-    connTypeIcon: document.getElementById('conn-type-icon'),
-    connTypeText: document.getElementById('conn-type-text'),
     btnConnect: document.getElementById('btn-connect'),
-    btnDisconnectRail: document.getElementById('btn-disconnect-rail'),
-    btnToggleControls: document.getElementById('btn-toggle-controls'),
-    railDeviceChip: document.getElementById('rail-device-chip'),
-    railConnType: document.getElementById('rail-conn-type'),
-    btnPin: document.getElementById('btn-pin'),
-    btnPinRail: document.getElementById('btn-pin-rail'),
-    btnWinMin: document.getElementById('btn-win-min'),
-    btnWinMax: document.getElementById('btn-win-max'),
-    btnWinClose: document.getElementById('btn-win-close'),
-    btnFullscreen: document.getElementById('btn-fullscreen'),
-    btnWireless: document.getElementById('btn-wireless'),
-    btnFiles: document.getElementById('btn-files'),
-    btnSettings: document.getElementById('btn-settings'),
-    btnScreenOff: document.getElementById('btn-screen-off'),
-    stage: document.getElementById('stage'),
     emptyState: document.getElementById('empty-state'),
     emptyIcon: document.getElementById('empty-icon'),
     emptyTitle: document.getElementById('empty-title'),
@@ -46,6 +39,7 @@
     screenOffBanner: document.getElementById('screen-off-banner'),
     btnWakeScreen: document.getElementById('btn-wake-screen'),
     reconnectBanner: document.getElementById('reconnect-banner'),
+    reconnectTitle: document.getElementById('reconnect-title'),
     reconnectText: document.getElementById('reconnect-text'),
     btnCancelReconnect: document.getElementById('btn-cancel-reconnect'),
     filesPanel: document.getElementById('files-panel'),
@@ -77,7 +71,11 @@
       screenWidth: 0,
       screenHeight: 0,
     },
-    controlsOpen: false,
+    bubblesOpen: false,
+    gutterSide: 'right',
+    transparent: true,
+    isDraggingWindow: false,
+    ignoreMouse: false,
     lastAdbError: null,
     streamWidth: 0,
     streamHeight: 0,
@@ -86,18 +84,18 @@
     pairedDevices: [],
   };
 
-  const RAIL_W = 62;
-  const FILES_W = 312;
-  const ATTACHED_TAB_W = 40;
+  const GUTTER_COLLAPSED_W = 80;   // Hovering logo + gap + breathing room
+  const GUTTER_EXPANDED_W = 192;   // Hovering logo + spring bubbles + hover label room
+  const FILES_W = 326;             // Files panel + gap
+  const BASE_PHONE_W = 344;
+  const WINDOW_PAD = 24;
 
   function showToast(message, kind = 'info') {
     const toast = document.createElement('div');
     toast.className = `toast is-${kind}`;
     toast.textContent = message;
     el.toastContainer.appendChild(toast);
-    setTimeout(() => {
-      toast.remove();
-    }, 3400);
+    setTimeout(() => toast.remove(), 3400);
   }
 
   function isAnyModalOpen() {
@@ -109,18 +107,83 @@
     );
   }
 
-  // Dynamically size the frameless window so:
-  // - Disconnected: phone silhouette + external controls (~448px wide)
-  // - Connected (controls collapsed): tight around the phone + small attached cutout tab ONLY
-  // - Connected (controls open): cleanly adds +62px for external controls without shrinking the phone
-  // - Files open: cleanly adds +312px for the Phone Files sidebar
+  // =========================================================================
+  // Click-Through Management (transparent desktop areas forward clicks behind)
+  // =========================================================================
+  function setClickThrough(ignore) {
+    if (!state.transparent) return;
+    if (state.ignoreMouse === ignore) return;
+    state.ignoreMouse = ignore;
+    window.axiom.setIgnoreMouseEvents(ignore);
+  }
+
+  function isPointInteractive(clientX, clientY) {
+    if (isAnyModalOpen() || state.isDraggingWindow) return true;
+    const hitEls = document.elementsFromPoint(clientX, clientY);
+    for (const node of hitEls) {
+      if (!node || !node.classList) continue;
+      if (node.classList.contains('phone-cutout')) return true;
+      if (node.classList.contains('logo-floater')) return true;
+      if (node.classList.contains('bubble-btn') && state.bubblesOpen) return true;
+      if (node.classList.contains('files-panel') && filesPanel.isOpen()) return true;
+    }
+    return false;
+  }
+
+  window.addEventListener('mousemove', (e) => {
+    if (!state.transparent) return;
+    setClickThrough(!isPointInteractive(e.clientX, e.clientY));
+  });
+
+  // =========================================================================
+  // Dynamic Window Sizing (awaited IPC + ResizeObserver, zero fixed timeouts)
+  // =========================================================================
+  function applyGutterSide(side) {
+    const next = side === 'left' ? 'left' : 'right';
+    state.gutterSide = next;
+    el.app.classList.toggle('gutter-left', next === 'left');
+    el.app.classList.toggle('gutter-right', next === 'right');
+  }
+
+  function applyTransparencyMode(transparent) {
+    state.transparent = Boolean(transparent);
+    document.body.classList.toggle('is-opaque-fallback', !state.transparent);
+    if (!state.transparent) {
+      state.ignoreMouse = false;
+    }
+  }
+
+  function fitCanvasToStage() {
+    if (!state.session.connected) return;
+    const w = state.streamWidth || state.session.screenWidth || 9;
+    const h = state.streamHeight || state.session.screenHeight || 16;
+    const stageRect = el.stage.getBoundingClientRect();
+    if (!stageRect.width || !stageRect.height) return;
+
+    const availH = Math.max(180, stageRect.height);
+    const maxW = Math.max(220, Math.round((availH * w) / h));
+    const displayH = Math.min(availH, Math.floor((maxW * h) / w));
+    const displayW = Math.max(1, Math.floor((displayH * w) / h));
+
+    el.canvas.style.width = `${displayW}px`;
+    el.canvas.style.height = `${displayH}px`;
+    el.phoneCutout.style.width = `${displayW + 3}px`;
+  }
+
   async function syncWindowLayout() {
     const filesOpen = filesPanel.isOpen();
+    const gutterW = state.bubblesOpen ? GUTTER_EXPANDED_W : GUTTER_COLLAPSED_W;
+    const extraFiles = filesOpen ? FILES_W : 0;
 
     if (!state.session.connected) {
-      const baseW = 448;
-      const targetW = baseW + (filesOpen ? FILES_W : 0);
-      await window.axiom.setLayoutSize({ width: targetW, height: 800 });
+      const targetW = BASE_PHONE_W + gutterW + extraFiles + WINDOW_PAD;
+      const res = await window.axiom.setLayoutSize({
+        width: targetW,
+        height: 760,
+        anchorSide: state.gutterSide,
+      });
+      if (res && res.gutterSide) applyGutterSide(res.gutterSide);
+      el.phoneCutout.style.width = `${BASE_PHONE_W}px`;
       return;
     }
 
@@ -129,39 +192,120 @@
     const isLandscape = w > h;
 
     const bounds = await window.axiom.getWindowBounds();
-    const targetH = isLandscape ? Math.min(540, Math.max(420, Math.round(bounds.height * 0.62))) : Math.max(660, Math.min(820, bounds.height || 780));
-    const innerH = targetH - 22;
-    const phoneW = Math.max(260, Math.round((innerH * w) / h));
+    const targetH = isLandscape
+      ? Math.min(520, Math.max(400, Math.round((bounds.height || 760) * 0.6)))
+      : Math.max(640, Math.min(820, bounds.height || 760));
+    const innerStageH = targetH - 42;
+    const phoneW = Math.max(250, Math.round((innerStageH * w) / h));
+    const targetW = phoneW + gutterW + extraFiles + WINDOW_PAD;
 
-    const extraRail = state.controlsOpen ? RAIL_W : 0;
-    const extraFiles = filesOpen ? FILES_W : 0;
-    const targetW = phoneW + ATTACHED_TAB_W + 20 + extraRail + extraFiles;
-
-    await window.axiom.setLayoutSize({ width: targetW, height: targetH });
-    setTimeout(fitCanvasToStage, 40);
+    const res = await window.axiom.setLayoutSize({
+      width: targetW,
+      height: targetH,
+      anchorSide: state.gutterSide,
+    });
+    if (res && res.gutterSide) applyGutterSide(res.gutterSide);
+    requestAnimationFrame(() => fitCanvasToStage());
   }
 
-  // Fit canvas inside stage keeping exact device aspect ratio (M2)
-  function fitCanvasToStage() {
-    if (!state.session.connected) return;
-    const w = state.streamWidth || state.session.screenWidth || 9;
-    const h = state.streamHeight || state.session.screenHeight || 16;
-    const frameRect = el.canvasFrame.getBoundingClientRect();
-    if (!frameRect.width || !frameRect.height) return;
-
-    const availW = Math.max(120, frameRect.width - ATTACHED_TAB_W - 6);
-    const availH = Math.max(160, frameRect.height - 4);
-    const scale = Math.min(availW / w, availH / h);
-    const displayW = Math.max(1, Math.floor(w * scale));
-    const displayH = Math.max(1, Math.floor(h * scale));
-    el.canvas.style.width = `${displayW}px`;
-    el.canvas.style.height = `${displayH}px`;
-  }
-
-  const stageResizeObserver = new ResizeObserver(() => fitCanvasToStage());
+  const stageResizeObserver = new ResizeObserver(() => {
+    requestAnimationFrame(() => fitCanvasToStage());
+  });
   stageResizeObserver.observe(el.stage);
 
-  // Initialize WebCodecs H.264 decoder (M2)
+  // =========================================================================
+  // Hovering Logo Drag vs. Click-to-Toggle Bubbles + Phone Bezel Drag
+  // =========================================================================
+  function setBubblesOpen(open) {
+    const next = Boolean(open);
+    if (state.bubblesOpen === next) return;
+    state.bubblesOpen = next;
+    el.app.classList.toggle('is-bubbles-open', next);
+    el.logoFloater.setAttribute('aria-expanded', String(next));
+    el.bubblesCluster.setAttribute('aria-hidden', String(!next));
+    syncWindowLayout();
+  }
+
+  function bindWindowDragSurface(targetEl, options = {}) {
+    const threshold = options.threshold !== undefined ? options.threshold : 5;
+    let activePointer = null;
+    let startX = 0;
+    let startY = 0;
+    let dragged = false;
+
+    targetEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (options.shouldIgnore && options.shouldIgnore(e)) return;
+
+      activePointer = e.pointerId;
+      startX = e.screenX;
+      startY = e.screenY;
+      dragged = false;
+      state.isDraggingWindow = true;
+      setClickThrough(false);
+      try {
+        targetEl.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      window.axiom.startWindowDrag();
+    });
+
+    targetEl.addEventListener('pointermove', (e) => {
+      if (activePointer !== e.pointerId) return;
+      const dist = Math.hypot(e.screenX - startX, e.screenY - startY);
+      if (dist >= threshold) {
+        dragged = true;
+      }
+      if (dragged) {
+        window.axiom.moveWindowDrag();
+      }
+    });
+
+    const finishDrag = (e) => {
+      if (activePointer !== e.pointerId) return;
+      const wasDragged = dragged;
+      activePointer = null;
+      dragged = false;
+      state.isDraggingWindow = false;
+      try {
+        if (targetEl.hasPointerCapture(e.pointerId)) {
+          targetEl.releasePointerCapture(e.pointerId);
+        }
+      } catch (_) {}
+      window.axiom.endWindowDrag();
+      if (!wasDragged && options.onClick) {
+        options.onClick();
+      }
+    };
+
+    targetEl.addEventListener('pointerup', finishDrag);
+    targetEl.addEventListener('pointercancel', finishDrag);
+  }
+
+  // Logo floater: click toggles bubbles, drag moves window
+  bindWindowDragSurface(el.logoFloater, {
+    threshold: 5,
+    onClick: () => setBubblesOpen(!state.bubblesOpen),
+  });
+
+  // Connected phone top bezel: drags window without touching canvas touch input
+  bindWindowDragSurface(el.phoneDragBezel, { threshold: 3 });
+
+  // Disconnected empty screen background: drags window (ignoring interactive controls inside)
+  bindWindowDragSurface(el.emptyState, {
+    threshold: 4,
+    shouldIgnore: (e) => Boolean(e.target.closest('button, select, input, .device-card-row')),
+  });
+
+  // Clicking anywhere outside the logo & bubbles collapses open bubbles
+  window.addEventListener('pointerdown', (e) => {
+    if (!state.bubblesOpen) return;
+    if (e.target.closest('#logo-floater') || e.target.closest('#bubbles-cluster')) return;
+    setBubblesOpen(false);
+  });
+
+  // =========================================================================
+  // Core Subsystems (Decoder, Input, Files, Settings, Onboarding)
+  // =========================================================================
   const decoder = new window.AxiomDecoder.AxiomVideoDecoder(el.canvas, {
     onResize: ({ width, height }) => {
       const prevLandscape = state.streamWidth > state.streamHeight;
@@ -184,12 +328,9 @@
         if (width && height) el.hudRes.textContent = `${width}×${height}`;
       }
     },
-    onError: (msg) => {
-      showToast(msg, 'error');
-    },
+    onError: (msg) => showToast(msg, 'error'),
   });
 
-  // Initialize Input Controller (M3)
   const inputController = new window.AxiomInput.AxiomInputController(el.canvas, {
     isActive: () => state.session.connected,
     getShortcuts: () => (state.settings ? state.settings.shortcuts : {}),
@@ -208,11 +349,10 @@
     },
   });
 
-  // Initialize Phone Files Panel (M6)
   const filesPanel = new window.AxiomFilesPanel.AxiomFilesPanel(
     {
       panel: el.filesPanel,
-      toggleBtn: el.btnFiles,
+      toggleBtn: el.bubFiles,
       refreshBtn: el.filesRefresh,
       closeBtn: el.filesClose,
       sortSelect: el.filesSort,
@@ -227,21 +367,25 @@
     }
   );
 
-  // Wrap filesPanel.setOpen so window expands/contracts smoothly when Files opens/closes
   const origSetFilesOpen = filesPanel.setOpen.bind(filesPanel);
   filesPanel.setOpen = (open) => {
     origSetFilesOpen(open);
     syncWindowLayout();
   };
 
-  // Initialize Settings View
   const settingsView = new window.AxiomSettingsView.AxiomSettingsView(el.settingsModal, {
     onSettingsUpdated: (updated) => applySettings(updated),
     onOpenOnboarding: () => onboarding.open(),
     onToast: showToast,
   });
 
-  // Initialize Onboarding Guide (M8)
+  const origSettingsOpen = settingsView.open.bind(settingsView);
+  settingsView.open = (s) => {
+    setClickThrough(false);
+    setBubblesOpen(false);
+    origSettingsOpen(s);
+  };
+
   const onboarding = new window.AxiomOnboarding.AxiomOnboarding(el.onboardingModal, {
     onComplete: (updated) => applySettings(updated),
     onDeviceReady: (serial) => {
@@ -250,59 +394,42 @@
     },
   });
 
-  function setControlsOpen(open) {
-    state.controlsOpen = Boolean(open);
-    el.app.classList.toggle('is-controls-open', state.controlsOpen);
-    el.btnToggleControls.setAttribute('aria-expanded', String(state.controlsOpen));
-    el.btnToggleControls.title = state.controlsOpen
-      ? 'Hide external controls'
-      : 'Reveal external controls';
-    if (state.session.connected) {
-      syncWindowLayout();
-    }
-  }
+  const origOnboardingOpen = onboarding.open.bind(onboarding);
+  onboarding.open = () => {
+    setClickThrough(false);
+    setBubblesOpen(false);
+    origOnboardingOpen();
+  };
 
   function applySettings(settings) {
     state.settings = settings;
     const pinned = Boolean(settings.alwaysOnTop);
-    [el.btnPin, el.btnPinRail].forEach((btn) => {
-      if (!btn) return;
+    document.querySelectorAll('[data-bubble="pin"]').forEach((btn) => {
       btn.classList.toggle('is-active', pinned);
       btn.setAttribute('aria-pressed', String(pinned));
     });
     el.statsHud.hidden = !(settings.showStats && state.session.connected);
     el.dropTargetLabel.textContent = settings.pushFolder || '/sdcard/Download';
-    updateRailTooltips();
+    updateBubbleTooltips();
   }
 
-  function updateRailTooltips() {
+  function updateBubbleTooltips() {
     if (!state.settings || !state.settings.shortcuts) return;
     const sc = state.settings.shortcuts;
     const fmt = window.AxiomInput.formatShortcutForDisplay;
-    document.querySelectorAll('.rail-btn[data-nav]').forEach((btn) => {
+    document.querySelectorAll('.bubble-btn[data-nav]').forEach((btn) => {
       const action = btn.dataset.nav;
-      const base = btn.dataset.tooltip || action;
+      const base = btn.dataset.label || action;
       btn.title = sc[action] ? `${base} (${fmt(sc[action])})` : base;
     });
-    el.btnScreenOff.title = sc.screenOff
-      ? `Toggle phone screen off (${fmt(sc.screenOff)})`
-      : 'Toggle phone screen off';
-  }
-
-  function renderConnBadge(type, visible) {
-    el.connTypeBadge.hidden = !visible;
-    if (!visible) return;
-    const isWifi = type === 'wifi';
-    el.connTypeText.textContent = isWifi ? 'Wi-Fi' : 'USB';
-    el.connTypeIcon.innerHTML = isWifi
-      ? `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6.2a8 8 0 0 1 11 0M4.8 8.6a5 5 0 0 1 6.4 0M7 11a1.8 1.8 0 0 1 2 0"/><circle cx="8" cy="13" r=".8" fill="currentColor" stroke="none"/></svg>`
-      : `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.5v11M5 5.5 8 2.5l3 3M5 9.5v-1.2M11 8.8v1.2"/><circle cx="8" cy="13.2" r="1.1"/></svg>`;
+    el.bubScreenOff.title = sc.screenOff
+      ? `Screen-off (${fmt(sc.screenOff)})`
+      : 'Screen-off';
   }
 
   function updateUI() {
     const s = state.session;
     el.app.classList.toggle('is-connected', s.connected);
-    el.app.classList.toggle('is-controls-open', s.connected && state.controlsOpen);
 
     // Populate multi-device selector
     el.deviceSelect.innerHTML = '';
@@ -331,54 +458,59 @@
 
     const activeDevice = state.devices.find((d) => d.serial === state.selectedSerial);
 
-    // Top bar status (when disconnected)
+    // Status & Connect buttons
     el.statusDot.className = 'status-dot';
+    let canConnect = false;
     if (s.connected) {
       el.statusDot.classList.add('is-connected');
       el.statusLabel.textContent = s.deviceName || 'Connected';
-      renderConnBadge(s.connectionType, true);
-      el.railConnType.textContent = s.connectionType === 'wifi' ? 'WI-FI' : 'USB';
-      el.railDeviceChip.title = `${s.deviceName || s.serial} (${s.connectionType === 'wifi' ? 'Wi-Fi' : 'USB'})`;
+      el.phoneConnChip.hidden = false;
+      el.phoneConnText.textContent = s.connectionType === 'wifi' ? 'WI-FI' : 'USB';
     } else if (s.connecting) {
       el.statusDot.classList.add('is-warn');
       el.statusLabel.textContent = 'Connecting…';
-      renderConnBadge(s.connectionType, true);
+      el.phoneConnChip.hidden = true;
       el.btnConnect.textContent = 'Connecting…';
       el.btnConnect.disabled = true;
     } else if (state.lastAdbError && state.lastAdbError.code === 'ADB_CONFLICT') {
       el.statusDot.classList.add('is-error');
       el.statusLabel.textContent = 'ADB conflict';
-      renderConnBadge('usb', false);
+      el.phoneConnChip.hidden = true;
       el.btnConnect.textContent = 'Connect';
       el.btnConnect.disabled = true;
     } else if (activeDevice) {
+      el.phoneConnChip.hidden = true;
       if (activeDevice.state === 'device') {
         el.statusDot.classList.add('is-ready');
         el.statusLabel.textContent = 'Ready';
-        el.btnConnect.disabled = false;
+        canConnect = true;
       } else {
         el.statusDot.classList.add('is-warn');
         el.statusLabel.textContent = activeDevice.friendlyStatus;
-        el.btnConnect.disabled = true;
       }
-      renderConnBadge(activeDevice.connectionType, true);
       el.btnConnect.textContent = 'Connect';
+      el.btnConnect.disabled = !canConnect;
     } else {
       el.statusDot.classList.add('is-idle');
       el.statusLabel.textContent = 'No device';
-      renderConnBadge('usb', false);
+      el.phoneConnChip.hidden = true;
       el.btnConnect.textContent = 'Connect';
       el.btnConnect.disabled = true;
     }
 
-    // External rail buttons
-    document.querySelectorAll('.rail-btn[data-nav]').forEach((btn) => {
-      btn.disabled = !s.connected;
-    });
-    el.btnScreenOff.disabled = !s.connected;
-    el.btnScreenOff.classList.toggle('is-active', s.connected && !s.displayPowerOn);
-    el.btnScreenOff.setAttribute('aria-pressed', String(s.connected && !s.displayPowerOn));
-    el.screenOffBanner.hidden = !(s.connected && !s.displayPowerOn);
+    // Disconnected Connect bubble
+    el.bubConnect.disabled = !canConnect;
+    el.bubConnect.classList.toggle('is-active', canConnect);
+
+    // Active toggle bubbles (Screen-off, Wireless connected, Files open)
+    const screenOffActive = s.connected && !s.displayPowerOn;
+    el.bubScreenOff.classList.toggle('is-active', screenOffActive);
+    el.bubScreenOff.setAttribute('aria-pressed', String(screenOffActive));
+    el.screenOffBanner.hidden = !screenOffActive;
+
+    const wifiActive = s.connected && s.connectionType === 'wifi';
+    el.bubWireless.classList.toggle('is-active', wifiActive);
+    el.bubWireless.setAttribute('aria-pressed', String(wifiActive));
 
     // Stage visibility
     el.canvasFrame.hidden = !s.connected;
@@ -394,7 +526,7 @@
 
   function renderEmptyState() {
     el.btnEmptyRestartAdb.hidden = true;
-    el.emptyIcon.className = 'empty-logo-wrap';
+    el.emptyIcon.className = 'empty-logo-ring';
     el.deviceCards.innerHTML = '';
     el.deviceCards.hidden = true;
 
@@ -415,7 +547,7 @@
     if (state.devices.length === 0) {
       el.emptyTitle.textContent = 'Connect a phone';
       el.emptyDesc.textContent =
-        'Plug in via USB with USB debugging enabled, or pair over Wi-Fi.';
+        'Plug in via USB with USB debugging enabled, or connect over Wi-Fi.';
       return;
     }
 
@@ -428,18 +560,16 @@
         readyDevices.length > 1 ? 'Choose a device' : readyDevices[0].model;
       el.emptyDesc.textContent =
         readyDevices.length > 1
-          ? 'Multiple devices detected. Select one and tap Connect.'
-          : 'Tap Connect to mirror and control your phone.';
+          ? 'Multiple devices detected. Select one and press Connect.'
+          : 'Press Connect to mirror and control your phone.';
     } else if (unauth) {
       el.emptyIcon.classList.add('is-warn');
       el.emptyTitle.textContent = 'Tap "Allow" on your phone';
-      el.emptyDesc.textContent =
-        'Unlock your phone and accept the USB debugging prompt.';
+      el.emptyDesc.textContent = 'Unlock your phone and accept the USB debugging prompt.';
     } else if (offline) {
       el.emptyIcon.classList.add('is-warn');
       el.emptyTitle.textContent = 'Device is offline';
-      el.emptyDesc.textContent =
-        'Reconnect your USB cable or toggle USB debugging.';
+      el.emptyDesc.textContent = 'Reconnect your USB cable or toggle USB debugging.';
     }
 
     el.deviceCards.hidden = false;
@@ -500,15 +630,15 @@
   async function toggleDisplayPower() {
     const nextOn = !state.session.displayPowerOn;
     const res = await window.axiom.setDisplayPower(nextOn);
-    if (!res.ok && res.error) {
-      showToast(res.error, 'error');
-    }
+    if (!res.ok && res.error) showToast(res.error, 'error');
   }
 
   // =========================================================================
-  // M7 Wireless Modal
+  // Wireless Modal (Part 2 replaces this with the full 4-method panel)
   // =========================================================================
   async function openWirelessModal(defaultTab) {
+    setClickThrough(false);
+    setBubblesOpen(false);
     state.wirelessTab =
       defaultTab ||
       (state.session.connected && state.session.connectionType === 'usb' ? 'usb' : 'pair');
@@ -555,139 +685,85 @@
 
         <div class="modal-body">
           <div class="wireless-tabs">
-            <button type="button" class="btn btn-xs ${state.wirelessTab === 'usb' ? 'btn-primary' : 'btn-secondary'}" data-wtab="usb">
-              Go Wireless
-            </button>
-            <button type="button" class="btn btn-xs ${state.wirelessTab === 'pair' ? 'btn-primary' : 'btn-secondary'}" data-wtab="pair">
-              Android 11+ Pair
-            </button>
-            <button type="button" class="btn btn-xs ${state.wirelessTab === 'saved' ? 'btn-primary' : 'btn-secondary'}" data-wtab="saved">
-              Paired (${state.pairedDevices.length})
-            </button>
+            <button type="button" class="btn btn-xs ${state.wirelessTab === 'usb' ? 'btn-primary' : 'btn-secondary'}" data-wtab="usb">Go Wireless</button>
+            <button type="button" class="btn btn-xs ${state.wirelessTab === 'pair' ? 'btn-primary' : 'btn-secondary'}" data-wtab="pair">Android 11+ Pair</button>
+            <button type="button" class="btn btn-xs ${state.wirelessTab === 'saved' ? 'btn-primary' : 'btn-secondary'}" data-wtab="saved">Paired (${state.pairedDevices.length})</button>
           </div>
 
           ${
             state.wirelessTab === 'usb'
-              ? `
-            <div class="wireless-card">
-              <h3>USB → Wi-Fi (Android 10 & below, or any USB phone)</h3>
-              <p>Enables TCP/IP on port 5555, reads your phone's Wi-Fi IP, and switches wirelessly.</p>
-              <button type="button" id="btn-do-go-wireless" class="btn btn-primary btn-block" ${usbDevice ? '' : 'disabled'}>
-                ${usbDevice ? 'Enable Wi-Fi & Connect' : 'Connect a phone via USB first'}
-              </button>
-            </div>
-          `
+              ? `<div class="wireless-card">
+                  <h3>USB → Wi-Fi</h3>
+                  <p>Enables TCP/IP on port 5555, reads your phone's Wi-Fi IP, and switches wirelessly.</p>
+                  <button type="button" id="btn-do-go-wireless" class="btn btn-primary btn-block" ${usbDevice ? '' : 'disabled'}>
+                    ${usbDevice ? 'Enable Wi-Fi & Connect' : 'Connect a phone via USB first'}
+                  </button>
+                </div>`
               : ''
           }
 
           ${
             state.wirelessTab === 'pair'
-              ? `
-            <div class="wireless-card">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <h3 style="margin:0;">mDNS Auto-Discovery</h3>
-                <button type="button" id="btn-mdns-refresh" class="btn btn-secondary btn-xs">Scan</button>
-              </div>
-              <p>Open <strong>Developer options → Wireless debugging</strong> on your phone.</p>
-              <div class="mdns-list">
-                ${
-                  pairingServices.length === 0 && connectServices.length === 0
-                    ? `<div class="mdns-sub">No Wireless Debugging services found yet. Enter IP & port below.</div>`
-                    : [
-                        ...pairingServices.map(
-                          (svc) => `
-                          <div class="mdns-row">
-                            <div class="mdns-meta">
-                              <div class="mdns-title">Pairing endpoint</div>
-                              <div class="mdns-sub">${svc.address}</div>
-                            </div>
-                            <button type="button" class="btn btn-secondary btn-xs" data-fill-pair="${svc.host}|${svc.port}">Use</button>
-                          </div>`
-                        ),
-                        ...connectServices.map(
-                          (svc) => `
-                          <div class="mdns-row">
-                            <div class="mdns-meta">
-                              <div class="mdns-title">Connect endpoint</div>
-                              <div class="mdns-sub">${svc.address}</div>
-                            </div>
-                            <button type="button" class="btn btn-primary btn-xs" data-direct-connect="${svc.address}">Connect</button>
-                          </div>`
-                        ),
-                      ].join('')
-                }
-              </div>
-            </div>
-
-            <div class="wireless-card">
-              <h3>Step 1: Pair with code</h3>
-              <div class="form-grid-3">
-                <div class="field">
-                  <label class="field-label" for="pair-host">IP address</label>
-                  <input id="pair-host" class="input tabular" type="text" placeholder="192.168.1.42" />
+              ? `<div class="wireless-card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <h3 style="margin:0;">mDNS Auto-Discovery</h3>
+                    <button type="button" id="btn-mdns-refresh" class="btn btn-secondary btn-xs">Scan</button>
+                  </div>
+                  <div class="mdns-list">
+                    ${
+                      pairingServices.length === 0 && connectServices.length === 0
+                        ? `<div class="mdns-sub">No Wireless Debugging services found yet.</div>`
+                        : [
+                            ...pairingServices.map(
+                              (svc) => `<div class="mdns-row"><div class="mdns-meta"><div class="mdns-title">Pairing</div><div class="mdns-sub">${svc.address}</div></div><button type="button" class="btn btn-secondary btn-xs" data-fill-pair="${svc.host}|${svc.port}">Use</button></div>`
+                            ),
+                            ...connectServices.map(
+                              (svc) => `<div class="mdns-row"><div class="mdns-meta"><div class="mdns-title">Connect</div><div class="mdns-sub">${svc.address}</div></div><button type="button" class="btn btn-primary btn-xs" data-direct-connect="${svc.address}">Connect</button></div>`
+                            ),
+                          ].join('')
+                    }
+                  </div>
                 </div>
-                <div class="field">
-                  <label class="field-label" for="pair-port">Pairing port</label>
-                  <input id="pair-port" class="input tabular" type="number" placeholder="37123" />
+                <div class="wireless-card">
+                  <h3>Pair with code</h3>
+                  <div class="form-grid-3">
+                    <div class="field"><label class="field-label" for="pair-host">IP address</label><input id="pair-host" class="input tabular" type="text" placeholder="192.168.1.42" /></div>
+                    <div class="field"><label class="field-label" for="pair-port">Port</label><input id="pair-port" class="input tabular" type="number" placeholder="37123" /></div>
+                    <div class="field"><label class="field-label" for="pair-code">6-digit code</label><input id="pair-code" class="input tabular" type="text" maxlength="6" placeholder="482910" /></div>
+                  </div>
+                  <button type="button" id="btn-do-pair" class="btn btn-secondary btn-block">Pair device</button>
                 </div>
-                <div class="field">
-                  <label class="field-label" for="pair-code">6-digit code</label>
-                  <input id="pair-code" class="input tabular" type="text" maxlength="6" placeholder="482910" />
-                </div>
-              </div>
-              <button type="button" id="btn-do-pair" class="btn btn-secondary btn-block">Pair device</button>
-            </div>
-
-            <div class="wireless-card">
-              <h3>Step 2: Connect over Wi-Fi</h3>
-              <div class="form-grid-2">
-                <div class="field">
-                  <label class="field-label" for="conn-address">IP:Port</label>
-                  <input id="conn-address" class="input tabular" type="text" placeholder="192.168.1.42:41289" />
-                </div>
-                <div class="field" style="justify-content:flex-end;">
-                  <button type="button" id="btn-do-wifi-connect" class="btn btn-primary">Connect</button>
-                </div>
-              </div>
-            </div>
-          `
+                <div class="wireless-card">
+                  <h3>Connect over Wi-Fi</h3>
+                  <div class="form-grid-2">
+                    <div class="field"><label class="field-label" for="conn-address">IP:Port</label><input id="conn-address" class="input tabular" type="text" placeholder="192.168.1.42:41289" /></div>
+                    <div class="field" style="justify-content:flex-end;"><button type="button" id="btn-do-wifi-connect" class="btn btn-primary">Connect</button></div>
+                  </div>
+                </div>`
               : ''
           }
 
           ${
             state.wirelessTab === 'saved'
-              ? `
-            <div class="wireless-card">
-              <h3>Remembered wireless devices</h3>
-              <div class="paired-list">
-                ${
-                  state.pairedDevices.length === 0
-                    ? `<div class="paired-sub">No paired wireless devices saved yet.</div>`
-                    : state.pairedDevices
-                        .map(
-                          (d) => `
-                          <div class="paired-row">
-                            <div class="paired-meta">
-                              <div class="paired-title">${d.name}</div>
-                              <div class="paired-sub">${d.address}</div>
-                            </div>
-                            <div style="display:flex;gap:6px;">
-                              <button type="button" class="btn btn-primary btn-xs" data-direct-connect="${d.address}">Connect</button>
-                              <button type="button" class="btn btn-ghost btn-xs" data-forget-paired="${d.address}">Forget</button>
-                            </div>
-                          </div>`
-                        )
-                        .join('')
-                }
-              </div>
-            </div>
-          `
+              ? `<div class="wireless-card">
+                  <h3>Remembered devices</h3>
+                  <div class="paired-list">
+                    ${
+                      state.pairedDevices.length === 0
+                        ? `<div class="paired-sub">No paired devices saved yet.</div>`
+                        : state.pairedDevices
+                            .map(
+                              (d) => `<div class="paired-row"><div class="paired-meta"><div class="paired-title">${d.name}</div><div class="paired-sub">${d.address}</div></div><div style="display:flex;gap:6px;"><button type="button" class="btn btn-primary btn-xs" data-direct-connect="${d.address}">Connect</button><button type="button" class="btn btn-ghost btn-xs" data-forget-paired="${d.address}">Forget</button></div></div>`
+                            )
+                            .join('')
+                    }
+                  </div>
+                </div>`
               : ''
           }
 
           <div id="wireless-feedback" class="test-banner" hidden></div>
         </div>
-
         <div class="modal-footer">
           <span class="field-hint">Same Wi-Fi network required.</span>
           <button type="button" class="btn btn-secondary btn-sm" data-action="close-wireless">Close</button>
@@ -702,24 +778,22 @@
       feedback.textContent = msg;
     };
 
-    el.wirelessModal.querySelectorAll('[data-action="close-wireless"]').forEach((b) => {
-      b.addEventListener('click', closeWirelessModal);
-    });
-    el.wirelessModal.querySelectorAll('[data-wtab]').forEach((b) => {
+    el.wirelessModal.querySelectorAll('[data-action="close-wireless"]').forEach((b) =>
+      b.addEventListener('click', closeWirelessModal)
+    );
+    el.wirelessModal.querySelectorAll('[data-wtab]').forEach((b) =>
       b.addEventListener('click', () => {
         state.wirelessTab = b.dataset.wtab;
         renderWirelessModal();
-      });
-    });
+      })
+    );
 
     const goBtn = el.wirelessModal.querySelector('#btn-do-go-wireless');
     if (goBtn) {
       goBtn.addEventListener('click', async () => {
         goBtn.disabled = true;
-        goBtn.textContent = 'Switching to Wi-Fi…';
         const res = await window.axiom.goWireless(usbDevice);
         if (res.ok) {
-          setFeedback('ok', `Connected at ${res.address}. Switching…`);
           await refreshDevices();
           state.selectedSerial = res.address;
           closeWirelessModal();
@@ -728,7 +802,6 @@
         } else {
           setFeedback('error', res.error || 'Could not enable wireless mode.');
           goBtn.disabled = false;
-          goBtn.textContent = 'Enable Wi-Fi & Connect';
         }
       });
     }
@@ -736,17 +809,15 @@
     const mdnsBtn = el.wirelessModal.querySelector('#btn-mdns-refresh');
     if (mdnsBtn) mdnsBtn.addEventListener('click', () => refreshMdns());
 
-    el.wirelessModal.querySelectorAll('[data-fill-pair]').forEach((btn) => {
+    el.wirelessModal.querySelectorAll('[data-fill-pair]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const [host, port] = btn.dataset.fillPair.split('|');
         const hostEl = el.wirelessModal.querySelector('#pair-host');
         const portEl = el.wirelessModal.querySelector('#pair-port');
-        const codeEl = el.wirelessModal.querySelector('#pair-code');
         if (hostEl) hostEl.value = host;
         if (portEl) portEl.value = port;
-        if (codeEl) codeEl.focus();
-      });
-    });
+      })
+    );
 
     const pairBtn = el.wirelessModal.querySelector('#btn-do-pair');
     if (pairBtn) {
@@ -769,7 +840,6 @@
     const doWifiConnect = async (address) => {
       const res = await window.axiom.connectWireless(address);
       if (res.ok) {
-        setFeedback('ok', `Connected to ${res.address}. Starting mirror…`);
         await refreshDevices();
         state.selectedSerial = res.address;
         closeWirelessModal();
@@ -790,27 +860,28 @@
       });
     }
 
-    el.wirelessModal.querySelectorAll('[data-direct-connect]').forEach((btn) => {
+    el.wirelessModal.querySelectorAll('[data-direct-connect]').forEach((btn) =>
       btn.addEventListener('click', async () => {
         btn.disabled = true;
         await doWifiConnect(btn.dataset.directConnect);
         btn.disabled = false;
-      });
-    });
+      })
+    );
 
-    el.wirelessModal.querySelectorAll('[data-forget-paired]').forEach((btn) => {
+    el.wirelessModal.querySelectorAll('[data-forget-paired]').forEach((btn) =>
       btn.addEventListener('click', async () => {
         const res = await window.axiom.removePairedDevice(btn.dataset.forgetPaired);
         state.pairedDevices = (res && res.devices) || [];
         renderWirelessModal();
-      });
-    });
+      })
+    );
   }
 
   // =========================================================================
-  // M6 Drag & Drop Push + APK Install-or-Copy Prompt
+  // M6 Drag & Drop Push + APK Prompt
   // =========================================================================
   function promptApkAction(filePath, fileName) {
+    setClickThrough(false);
     return new Promise((resolve) => {
       el.apkModal.innerHTML = `
         <div class="modal-backdrop" data-apk="cancel"></div>
@@ -847,10 +918,9 @@
         el.apkModal.setAttribute('aria-hidden', 'true');
         resolve(choice);
       };
-
-      el.apkModal.querySelectorAll('[data-apk]').forEach((btn) => {
-        btn.addEventListener('click', () => finish(btn.dataset.apk));
-      });
+      el.apkModal.querySelectorAll('[data-apk]').forEach((btn) =>
+        btn.addEventListener('click', () => finish(btn.dataset.apk))
+      );
     });
   }
 
@@ -861,34 +931,28 @@
     dragDepth++;
     if (state.session.connected) el.dropOverlay.hidden = false;
   });
-
   window.addEventListener('dragover', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = state.session.connected ? 'copy' : 'none';
   });
-
   window.addEventListener('dragleave', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) el.dropOverlay.hidden = true;
   });
-
   window.addEventListener('drop', async (e) => {
     if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
     e.preventDefault();
     dragDepth = 0;
     el.dropOverlay.hidden = true;
-
     if (!state.session.connected) {
       showToast('Connect a phone before dropping files.', 'error');
       return;
     }
-
     const droppedFiles = Array.from(e.dataTransfer.files)
       .map((f) => ({ name: f.name, path: window.axiom.getPathForFile(f) }))
       .filter((f) => Boolean(f.path));
-
     if (droppedFiles.length === 0) return;
 
     const regularPaths = [];
@@ -899,7 +963,6 @@
     }
 
     if (!filesPanel.isOpen()) filesPanel.setOpen(true);
-
     const targetFolder = (state.settings && state.settings.pushFolder) || '/sdcard/Download';
 
     if (regularPaths.length > 0) {
@@ -907,7 +970,6 @@
         if (!res.ok && res.error) showToast(res.error, 'error');
       });
     }
-
     for (const apk of apkFiles) {
       const choice = await promptApkAction(apk.path, apk.name);
       if (choice === 'install') {
@@ -922,52 +984,57 @@
   });
 
   // =========================================================================
-  // Wire UI & Window Events
+  // Wire Bubble & Button Actions
   // =========================================================================
-  el.deviceSelect.addEventListener('change', () => {
-    state.selectedSerial = el.deviceSelect.value;
-    updateUI();
-  });
-
-  el.btnConnect.addEventListener('click', () => connectDevice(state.selectedSerial));
-  el.btnDisconnectRail.addEventListener('click', () => window.axiom.disconnect());
-  el.btnToggleControls.addEventListener('click', () => setControlsOpen(!state.controlsOpen));
-
-  const togglePin = async () => {
-    const next = !(state.settings && state.settings.alwaysOnTop);
-    const res = await window.axiom.setAlwaysOnTop(next);
-    if (res.ok && state.settings) {
-      state.settings.alwaysOnTop = res.alwaysOnTop;
-      applySettings(state.settings);
-    }
-  };
-  el.btnPin.addEventListener('click', togglePin);
-  el.btnPinRail.addEventListener('click', togglePin);
-
-  el.btnWinMin.addEventListener('click', () => window.axiom.windowMinimize());
-  el.btnWinMax.addEventListener('click', () => window.axiom.windowMaximize());
-  el.btnWinClose.addEventListener('click', () => window.axiom.windowClose());
-
-  el.btnFullscreen.addEventListener('click', () => window.axiom.toggleFullscreen());
-  el.btnWireless.addEventListener('click', () => openWirelessModal());
-  el.btnFiles.addEventListener('click', () => filesPanel.setOpen(!filesPanel.isOpen()));
-  el.btnSettings.addEventListener('click', () => {
-    if (state.settings) settingsView.open(state.settings);
-  });
-
-  document.querySelectorAll('.rail-btn[data-nav]').forEach((btn) => {
+  document.querySelectorAll('.bubble-btn[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (state.session.connected) window.axiom.pressNav(btn.dataset.nav);
     });
   });
 
-  el.btnScreenOff.addEventListener('click', () => toggleDisplayPower());
+  document.querySelectorAll('.bubble-btn[data-bubble]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.bubble;
+      if (action === 'connect') {
+        setBubblesOpen(false);
+        connectDevice(state.selectedSerial);
+      } else if (action === 'disconnect') {
+        setBubblesOpen(false);
+        await window.axiom.disconnect();
+      } else if (action === 'screenOff') {
+        await toggleDisplayPower();
+      } else if (action === 'files') {
+        filesPanel.setOpen(!filesPanel.isOpen());
+      } else if (action === 'wireless') {
+        openWirelessModal();
+      } else if (action === 'settings') {
+        if (state.settings) settingsView.open(state.settings);
+      } else if (action === 'pin') {
+        const next = !(state.settings && state.settings.alwaysOnTop);
+        const res = await window.axiom.setAlwaysOnTop(next);
+        if (res.ok && state.settings) {
+          state.settings.alwaysOnTop = res.alwaysOnTop;
+          applySettings(state.settings);
+        }
+      } else if (action === 'minimize') {
+        setBubblesOpen(false);
+        window.axiom.windowMinimize();
+      } else if (action === 'close') {
+        await window.axiom.windowClose();
+      }
+    });
+  });
+
+  el.deviceSelect.addEventListener('change', () => {
+    state.selectedSerial = el.deviceSelect.value;
+    updateUI();
+  });
+  el.btnConnect.addEventListener('click', () => connectDevice(state.selectedSerial));
   el.btnWakeScreen.addEventListener('click', () => window.axiom.setDisplayPower(true));
   el.btnCancelReconnect.addEventListener('click', () => {
     window.axiom.cancelAutoReconnect();
     el.reconnectBanner.hidden = true;
   });
-
   el.btnEmptyRefresh.addEventListener('click', () => refreshDevices());
   el.btnEmptyWireless.addEventListener('click', () => openWirelessModal('pair'));
   el.btnEmptyGuide.addEventListener('click', () => onboarding.open());
@@ -991,21 +1058,16 @@
     state.devices = devices || [];
     updateUI();
   });
-
   window.axiom.onAdbError((err) => {
     state.lastAdbError = err;
     updateUI();
   });
-
   window.axiom.onSessionState((session) => {
     const wasConnected = state.session.connected;
     state.session = session;
 
     if (session.connected && !wasConnected) {
-      // Collapse external controls on connect so ONLY the phone + small pinned cutout shows
-      state.controlsOpen = false;
-      el.btnToggleControls.setAttribute('aria-expanded', 'false');
-      el.btnToggleControls.title = 'Reveal external controls';
+      setBubblesOpen(false);
       if (session.screenWidth && session.screenHeight) {
         inputController.setDeviceSize(session.screenWidth, session.screenHeight);
       }
@@ -1019,7 +1081,7 @@
       decoder.reset();
       state.streamWidth = 0;
       state.streamHeight = 0;
-      state.controlsOpen = false;
+      setBubblesOpen(false);
       filesPanel.onConnectionChanged(false);
       updateUI();
       syncWindowLayout();
@@ -1032,45 +1094,54 @@
   window.axiom.onVideoSession((session) => decoder.handleSession(session));
   window.axiom.onVideoPacket((packet) => decoder.handlePacket(packet));
   window.axiom.onVideoError(({ message }) => showToast(message || 'Video stream error', 'error'));
-
   window.axiom.onDisplayPower(({ on }) => {
     state.session.displayPowerOn = Boolean(on);
     updateUI();
   });
-
   window.axiom.onTransferUpdate((update) => filesPanel.handleTransferUpdate(update));
 
   window.axiom.onWirelessReconnect((status) => {
     if (status.status === 'reconnecting') {
       el.reconnectBanner.hidden = false;
-      el.reconnectText.textContent = `Reconnecting (${status.attempt}/6)…`;
+      el.reconnectTitle.textContent = 'Reconnecting…';
+      el.reconnectText.textContent = status.message || `Trying ${status.address}…`;
     } else if (status.status === 'connected') {
       el.reconnectBanner.hidden = true;
       showToast(`Reconnected to ${status.address}`, 'success');
     } else {
       el.reconnectBanner.hidden = true;
-      showToast(`Could not reconnect to ${status.address}`, 'error');
+      if (status.message) showToast(status.message, 'error');
     }
   });
 
-  window.axiom.onWindowState(({ fullscreen, alwaysOnTop }) => {
-    el.btnFullscreen.classList.toggle('is-active', Boolean(fullscreen));
-    el.btnFullscreen.setAttribute('aria-pressed', String(Boolean(fullscreen)));
+  window.axiom.onWindowState(({ alwaysOnTop, transparent, gutterSide }) => {
+    if (transparent !== undefined) applyTransparencyMode(transparent);
+    if (gutterSide) applyGutterSide(gutterSide);
     if (alwaysOnTop !== undefined && state.settings) {
       state.settings.alwaysOnTop = Boolean(alwaysOnTop);
       applySettings(state.settings);
     }
-    setTimeout(fitCanvasToStage, 60);
+    requestAnimationFrame(() => fitCanvasToStage());
+  });
+
+  window.axiom.onGutterSide(({ gutterSide }) => {
+    if (gutterSide) applyGutterSide(gutterSide);
   });
 
   async function boot() {
-    const [settings, session] = await Promise.all([
+    const [settings, session, bounds] = await Promise.all([
       window.axiom.getSettings(),
       window.axiom.getSessionState(),
+      window.axiom.getWindowBounds(),
     ]);
+    if (bounds) {
+      if (bounds.transparent !== undefined) applyTransparencyMode(bounds.transparent);
+      if (bounds.gutterSide) applyGutterSide(bounds.gutterSide);
+    }
     state.session = session;
     applySettings(settings);
     await refreshDevices();
+    await syncWindowLayout();
 
     if (!settings.onboardingCompleted) {
       onboarding.open();

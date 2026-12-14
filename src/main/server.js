@@ -242,169 +242,171 @@ class DeviceServerSession extends EventEmitter {
     await this.adb.forward(serial, this.localPort, socketName);
     this._forwardActive = true;
 
-    // 3. Build minimal non-default server launch args matching scrcpy v5.0.1.
-    // Keeping the app_process command line well under 256 bytes avoids a Samsung
-    // MediaCodec bug where CCodec::customConfigVideoEncoder overflows a fixed stack
-    // buffer when copying /proc/self/cmdline.
-    const maxSize = Number(options.maxSize) || 0;
-    const maxFps = Number(options.maxFps) || 60;
-    const bitrateBps = Math.round((Number(options.bitrateMbps) || 8) * 1000000);
-    const stayAwake = options.stayAwake !== false;
-    const clipboardAutosync = options.clipboardSync !== false;
+    try {
+      // 3. Build minimal non-default server launch args matching scrcpy v5.0.1.
+      // Keeping the app_process command line well under 256 bytes avoids a Samsung
+      // MediaCodec bug where CCodec::customConfigVideoEncoder overflows a fixed stack
+      // buffer when copying /proc/self/cmdline.
+      const maxSize = Number(options.maxSize) || 0;
+      const maxFps = Number(options.maxFps) || 60;
+      const bitrateBps = Math.round((Number(options.bitrateMbps) || 8) * 1000000);
+      const stayAwake = options.stayAwake !== false;
+      const clipboardAutosync = options.clipboardSync !== false;
 
-    const serverArgs = [
-      '-s',
-      serial,
-      'shell',
-      `CLASSPATH=${DEVICE_SERVER_PATH}`,
-      'app_process',
-      '/',
-      'com.genymobile.scrcpy.Server',
-      SERVER_VERSION,
-      `scid=${this.scid}`,
-      'audio=false',
-      'tunnel_forward=true',
-    ];
+      const serverArgs = [
+        '-s',
+        serial,
+        'shell',
+        `CLASSPATH=${DEVICE_SERVER_PATH}`,
+        'app_process',
+        '/',
+        'com.genymobile.scrcpy.Server',
+        SERVER_VERSION,
+        `scid=${this.scid}`,
+        'audio=false',
+        'tunnel_forward=true',
+      ];
 
-    if (stayAwake) {
-      serverArgs.push('stay_awake=true');
-    }
-    if (!clipboardAutosync) {
-      serverArgs.push('clipboard_autosync=false');
-    }
-    if (maxSize > 0) {
-      serverArgs.push(`max_size=${maxSize}`);
-    }
-    if (maxFps > 0) {
-      serverArgs.push(`max_fps=${maxFps}`);
-    }
-    if (bitrateBps > 0 && bitrateBps !== 8000000) {
-      serverArgs.push(`video_bit_rate=${bitrateBps}`);
-    }
+      if (stayAwake) {
+        serverArgs.push('stay_awake=true');
+      }
+      if (!clipboardAutosync) {
+        serverArgs.push('clipboard_autosync=false');
+      }
+      if (maxSize > 0) {
+        serverArgs.push(`max_size=${maxSize}`);
+      }
+      if (maxFps > 0) {
+        serverArgs.push(`max_fps=${maxFps}`);
+      }
+      if (bitrateBps > 0 && bitrateBps !== 8000000) {
+        serverArgs.push(`video_bit_rate=${bitrateBps}`);
+      }
 
-    let serverExitedEarly = false;
-    let serverExitError = '';
+      let serverExitedEarly = false;
+      let serverExitError = '';
 
-    this.serverProc = this.adb.spawn(serverArgs);
-    this.serverProc.stdout.on('data', (chunk) => {
-      const text = chunk.toString('utf8').trim();
-      if (text) {
-        this._serverLogs.push(text);
-        if (this._serverLogs.length > 50) this._serverLogs.shift();
-      }
-    });
-    this.serverProc.stderr.on('data', (chunk) => {
-      const text = chunk.toString('utf8').trim();
-      if (text) {
-        this._serverLogs.push(text);
-        if (this._serverLogs.length > 50) this._serverLogs.shift();
-      }
-    });
-    this.serverProc.on('close', (code) => {
-      serverExitedEarly = true;
-      serverExitError = this._serverLogs.slice(-5).join('\n') || `Server exited with code ${code}`;
-      if (this.active && !this.stopping) {
-        this.emit('disconnected', { reason: 'Server process exited', detail: serverExitError });
-        this.stop();
-      }
-    });
+      this.serverProc = this.adb.spawn(serverArgs);
+      this.serverProc.stdout.on('data', (chunk) => {
+        const text = chunk.toString('utf8').trim();
+        if (text) {
+          this._serverLogs.push(text);
+          if (this._serverLogs.length > 50) this._serverLogs.shift();
+        }
+      });
+      this.serverProc.stderr.on('data', (chunk) => {
+        const text = chunk.toString('utf8').trim();
+        if (text) {
+          this._serverLogs.push(text);
+          if (this._serverLogs.length > 50) this._serverLogs.shift();
+        }
+      });
+      this.serverProc.on('close', (code) => {
+        serverExitedEarly = true;
+        serverExitError = this._serverLogs.slice(-5).join('\n') || `Server exited with code ${code}`;
+        if (this.active && !this.stopping) {
+          this.emit('disconnected', { reason: 'Server process exited', detail: serverExitError });
+          this.stop();
+        }
+      });
 
-    // 4. Connect video socket (first socket) and read 1 dummy byte to verify server is listening
-    let videoConn = null;
-    const maxAttempts = 60;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (this.stopping) {
-        throw new Error('Connection cancelled');
+      // 4. Connect video socket (first socket) and read 1 dummy byte to verify server is listening
+      let videoConn = null;
+      const maxAttempts = 60;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (this.stopping) {
+          throw new Error('Connection cancelled');
+        }
+        if (serverExitedEarly) {
+          const classified = classifyAdbError(serverExitError);
+          throw new Error(classified.message || serverExitError || 'Device server exited prematurely');
+        }
+        try {
+          videoConn = await connectAndReadExact(this.localPort, 1, 800);
+          break;
+        } catch (_) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
       }
-      if (serverExitedEarly) {
-        const classified = classifyAdbError(serverExitError);
-        throw new Error(classified.message || serverExitError || 'Device server exited prematurely');
+
+      if (!videoConn) {
+        throw new Error(
+          'Timed out connecting to the Android device server. Make sure your screen is unlocked and USB debugging is allowed.'
+        );
       }
+
+      this.videoSocket = videoConn.socket;
+
+      // 5. Connect control socket (second socket — no dummy byte!)
       try {
-        videoConn = await connectAndReadExact(this.localPort, 1, 800);
-        break;
-      } catch (_) {
-        await new Promise((r) => setTimeout(r, 100));
+        this.controlSocket = await connectPlainSocket(this.localPort, 5000);
+      } catch (err) {
+        throw new Error(`Failed to open control channel: ${err.message}`);
       }
-    }
 
-    if (!videoConn) {
-      await this.stop();
-      throw new Error(
-        'Timed out connecting to the Android device server. Make sure your screen is unlocked and USB debugging is allowed.'
-      );
-    }
+      // 6. Remove adb forward once both sockets are established
+      await this._cleanupForward();
 
-    this.videoSocket = videoConn.socket;
+      // 7. Read 64-byte device name metadata on the first socket (videoSocket)
+      let metaRes;
+      try {
+        metaRes = await readExactFromSocket(
+          this.videoSocket,
+          videoConn.remainder,
+          DEVICE_NAME_FIELD_LENGTH,
+          8000
+        );
+      } catch (err) {
+        throw new Error(`Failed to read device metadata: ${err.message}`);
+      }
 
-    // 5. Connect control socket (second socket — no dummy byte!)
-    try {
-      this.controlSocket = await connectPlainSocket(this.localPort, 5000);
+      const nullIdx = metaRes.exact.indexOf(0);
+      const nameBytes = nullIdx >= 0 ? metaRes.exact.subarray(0, nullIdx) : metaRes.exact;
+      this.deviceName = nameBytes.toString('utf8').trim() || serial;
+
+      // 8. Attach incremental video stream demuxer (passing any buffered remainder!)
+      this.demuxer = new VideoStreamDemuxer();
+      this.demuxer.on('codec', (info) => this.emit('codec', info));
+      this.demuxer.on('session', (session) => this.emit('session', session));
+      this.demuxer.on('packet', (pkt) => this.emit('packet', pkt));
+      this.demuxer.on('error', (err) => {
+        if (!this.stopping) {
+          this.emit('stream-error', err);
+          this.stop();
+        }
+      });
+      this.demuxer.on('end', () => {
+        if (this.active && !this.stopping) {
+          this.emit('disconnected', { reason: 'Video stream ended' });
+          this.stop();
+        }
+      });
+      this.demuxer.attach(this.videoSocket, metaRes.remainder);
+      this.videoSocket.resume();
+
+      this.controlSocket.on('close', () => {
+        if (this.active && !this.stopping) {
+          this.emit('disconnected', { reason: 'Control connection closed' });
+          this.stop();
+        }
+      });
+      this.controlSocket.on('error', () => {
+        // Handled by close event
+      });
+
+      this.active = true;
+
+      return {
+        serial: this.serial,
+        scid: this.scid,
+        deviceName: this.deviceName,
+        realScreenSize: this.realScreenSize,
+        controlSocket: this.controlSocket,
+      };
     } catch (err) {
       await this.stop();
-      throw new Error(`Failed to open control channel: ${err.message}`);
+      throw err;
     }
-
-    // 6. Remove adb forward once both sockets are established
-    await this._cleanupForward();
-
-    // 7. Read 64-byte device name metadata on the first socket (videoSocket)
-    let metaRes;
-    try {
-      metaRes = await readExactFromSocket(
-        this.videoSocket,
-        videoConn.remainder,
-        DEVICE_NAME_FIELD_LENGTH,
-        8000
-      );
-    } catch (err) {
-      await this.stop();
-      throw new Error(`Failed to read device metadata: ${err.message}`);
-    }
-
-    const nullIdx = metaRes.exact.indexOf(0);
-    const nameBytes = nullIdx >= 0 ? metaRes.exact.subarray(0, nullIdx) : metaRes.exact;
-    this.deviceName = nameBytes.toString('utf8').trim() || serial;
-
-    // 8. Attach incremental video stream demuxer (passing any buffered remainder!)
-    this.demuxer = new VideoStreamDemuxer();
-    this.demuxer.on('codec', (info) => this.emit('codec', info));
-    this.demuxer.on('session', (session) => this.emit('session', session));
-    this.demuxer.on('packet', (pkt) => this.emit('packet', pkt));
-    this.demuxer.on('error', (err) => {
-      if (!this.stopping) {
-        this.emit('stream-error', err);
-        this.stop();
-      }
-    });
-    this.demuxer.on('end', () => {
-      if (this.active && !this.stopping) {
-        this.emit('disconnected', { reason: 'Video stream ended' });
-        this.stop();
-      }
-    });
-    this.demuxer.attach(this.videoSocket, metaRes.remainder);
-    this.videoSocket.resume();
-
-    this.controlSocket.on('close', () => {
-      if (this.active && !this.stopping) {
-        this.emit('disconnected', { reason: 'Control connection closed' });
-        this.stop();
-      }
-    });
-    this.controlSocket.on('error', () => {
-      // Handled by close event
-    });
-
-    this.active = true;
-
-    return {
-      serial: this.serial,
-      scid: this.scid,
-      deviceName: this.deviceName,
-      realScreenSize: this.realScreenSize,
-      controlSocket: this.controlSocket,
-    };
   }
 
   async _cleanupForward() {

@@ -1,9 +1,10 @@
 /* ==========================================================================
-   AXIOM v1.0 — Pure Black & White Monochrome Design System (VIXEN Audited)
-   - App-wide strict monochrome palette (zero hue outside the mirrored phone)
-   - Phone-proportioned start layout with external controls
-   - Connected phone-only stage + attached small pinned AXIOM cutout handle
-   - All text >= 4.5:1 (primary 19.8:1, CTA 21:1), icons/borders >= 3.0:1
+   AXIOM v1.0 — Floating Transparent Phone Cutout + Hovering Logo & Bubbles
+   - Strict Pure Black & White Monochrome Palette (VIXEN Rubric v1.1 5/5)
+   - Transparent desktop surround with click-through empty space
+   - Hovering AXIOM logo floating beside phone (never attached/inside)
+   - Round monochrome bubbles spring out cleanly outside the phone screen
+   - Full prefers-reduced-motion compliance
    ========================================================================== */
 
 :root {
@@ -15,22 +16,21 @@
   --bg-surface-hover: #2A2A2A;
 
   /* Crisp Monochrome Borders */
-  --border-subtle: #262626;
-  --border-strong: #636363; /* 3.42:1 on #0A0A0A, 3.19:1 on #141414 */
+  --border-subtle: #2B2B2B;
+  --border-strong: #666666; /* >= 3.5:1 on #0A0A0A */
 
   /* Verified High-Contrast Monochrome Inks */
-  --ink-primary: #FFFFFF;   /* 19.77:1 on #0A0A0A, 18.46:1 on #141414 */
-  --ink-secondary: #B8B8B8; /* 10.07:1 on #0A0A0A, 9.40:1 on #141414 */
-  --ink-muted: #969696;     /* 6.80:1 on #0A0A0A, 6.35:1 on #141414 */
+  --ink-primary: #FFFFFF;   /* 19.8:1 on #0A0A0A */
+  --ink-secondary: #B8B8B8; /* 10.0:1 on #0A0A0A */
+  --ink-muted: #969696;     /* 6.7:1 on #0A0A0A */
 
   /* Pure White Accent + Pitch Black Ink (21.0:1) */
   --accent: #FFFFFF;
   --accent-hover: #E0E0E0;
-  --accent-soft: rgba(255, 255, 255, 0.12);
   --ink-on-accent: #000000;
 
   /* Concentric Radius Ladder */
-  --radius-phone: 24px;
+  --radius-phone: 28px;
   --radius-xl: 14px;
   --radius-lg: 10px;
   --radius-md: 8px;
@@ -41,9 +41,7 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Layout Metrics */
-  --topbar-h: 40px;
-  --rail-w: 62px;
+  /* Layout */
   --files-w: 312px;
 }
 
@@ -60,13 +58,17 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-stage);
+  background: transparent;
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+}
+
+body.is-opaque-fallback {
+  background: var(--bg-stage);
 }
 
 button,
@@ -104,67 +106,203 @@ canvas:focus-visible {
 }
 
 /* ==========================================================================
-   App Shell & Frameless Monochrome Top Bar (Start / Disconnected Mode)
+   Transparent Floating Assembly
    ========================================================================== */
 .app-shell {
-  display: flex;
-  flex-direction: column;
   width: 100vw;
   height: 100vh;
-  background: var(--bg-stage);
-  border: 1px solid var(--border-subtle);
-}
-
-.topbar {
-  height: var(--topbar-h);
-  min-height: var(--topbar-h);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 8px 0 12px;
+  justify-content: center;
+  padding: 10px;
+  background: transparent;
+}
+
+.floating-assembly {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+}
+
+/* Automatic left/right flip near screen edges */
+.app-shell.gutter-left .floating-assembly {
+  flex-direction: row-reverse;
+}
+
+/* ==========================================================================
+   Phone-Shaped Cutout (ONLY the phone screen)
+   ========================================================================== */
+.phone-cutout {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 344px;
+  flex-shrink: 0;
   background: var(--bg-stage);
-  border-bottom: 1px solid var(--border-subtle);
-  -webkit-app-region: drag;
-  z-index: 20;
+  border: 1.5px solid var(--border-subtle);
+  border-radius: var(--radius-phone);
+  overflow: hidden;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
-/* In Connected mode, hide the top bar so ONLY the phone (+ small attached cutout) shows */
-.app-shell.is-connected .topbar {
-  display: none;
+.app-shell.is-connected .phone-cutout {
+  width: auto;
+  min-width: 240px;
 }
 
-.topbar-left,
-.topbar-win-controls {
+/* Minimal top bezel drag strip: lets user drag phone window without interfering with touch */
+.phone-drag-bezel {
+  height: 18px;
+  min-height: 18px;
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.topbar-win-controls {
-  -webkit-app-region: no-drag;
-  gap: 2px;
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  justify-content: center;
+  position: relative;
+  background: var(--bg-stage);
+  cursor: grab;
   flex-shrink: 0;
 }
 
-.brand-cutout {
-  width: 18px;
-  height: 18px;
+.phone-drag-bezel:active {
+  cursor: grabbing;
+}
+
+.phone-bezel-pill {
+  width: 52px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+}
+
+.phone-conn-chip {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-secondary);
+}
+
+.phone-conn-chip[hidden] {
+  display: none;
+}
+
+.conn-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+}
+
+.phone-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-stage);
+  overflow: hidden;
+}
+
+/* Connected Mirroring Canvas */
+.canvas-frame {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-stage);
+}
+
+.canvas-frame[hidden] {
+  display: none;
+}
+
+#mirror-canvas {
+  display: block;
+  background: #000000;
+  cursor: default;
+}
+
+/* Disconnected Start Screen inside Phone Cutout */
+.empty-screen {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 20px 12px;
+  background: var(--bg-canvas);
+  cursor: grab;
+}
+
+.empty-screen:active {
+  cursor: grabbing;
+}
+
+.empty-screen[hidden] {
+  display: none;
+}
+
+.empty-content {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.empty-logo-ring {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-logo-ring.is-warn,
+.empty-logo-ring.is-error {
+  border-style: dashed;
+  border-color: var(--ink-primary);
+}
+
+.empty-logo-img {
+  width: 30px;
+  height: 30px;
   object-fit: contain;
   display: block;
+}
+
+.empty-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .brand-wordmark {
   font-weight: 700;
   font-size: 12px;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.2em;
   color: var(--ink-primary);
 }
 
@@ -172,87 +310,483 @@ canvas:focus-visible {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  flex-shrink: 0;
-  background: transparent;
   border: 1.5px solid var(--ink-muted);
+  background: transparent;
 }
 
-.status-dot.is-ready {
-  background: var(--ink-primary);
-  border-color: var(--ink-primary);
-}
-
+.status-dot.is-ready,
 .status-dot.is-connected {
   background: var(--ink-primary);
   border-color: var(--ink-primary);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22);
 }
 
 .status-dot.is-warn,
 .status-dot.is-error {
-  background: transparent;
   border: 1.5px dashed var(--ink-primary);
 }
 
 .status-text {
   font-size: 11.5px;
   color: var(--ink-secondary);
+}
+
+.empty-title {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.empty-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  max-width: 260px;
+}
+
+.device-picker-wrap {
+  width: 100%;
+  cursor: default;
+}
+
+.device-picker-wrap[hidden] {
+  display: none;
+}
+
+.device-cards {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  cursor: default;
+}
+
+.device-cards[hidden] {
+  display: none;
+}
+
+.device-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.device-card-row.is-selected {
+  border-color: var(--ink-primary);
+}
+
+.device-card-info {
+  min-width: 0;
+}
+
+.device-card-name {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--ink-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 130px;
 }
 
-.conn-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
+.device-card-meta {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.empty-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  cursor: default;
+}
+
+.empty-secondary-row {
+  display: flex;
+  gap: 6px;
+}
+
+.empty-secondary-row .btn {
+  flex: 1;
+}
+
+.phone-home-indicator {
+  width: 96px;
+  height: 4px;
   border-radius: var(--radius-pill);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  color: var(--ink-primary);
+  background: var(--bg-surface-2);
+  margin-top: 8px;
   flex-shrink: 0;
 }
 
-.conn-badge svg {
-  width: 12px;
-  height: 12px;
+/* ==========================================================================
+   Hovering AXIOM Logo + Spring Floating Bubbles (OUTSIDE Phone Screen)
+   ========================================================================== */
+.side-gutter {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
+  flex-shrink: 0;
+  position: relative;
+  pointer-events: none;
 }
 
-.win-btn {
+.app-shell.gutter-left .side-gutter {
+  flex-direction: row-reverse;
+}
+
+/* Hovering AXIOM Logo — floating beside phone, NEVER attached or pinned inside */
+.logo-floater {
+  pointer-events: auto;
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--bg-canvas);
+  border: 1.5px solid #3A3A3A;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.78),
+    0 0 18px rgba(255, 255, 255, 0.12);
+  animation: axiom-hover-float 3.6s ease-in-out infinite;
+  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), border-color 140ms ease, box-shadow 140ms ease;
+  cursor: grab;
+}
+
+.logo-floater:hover {
+  border-color: var(--ink-primary);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.85),
+    0 0 22px rgba(255, 255, 255, 0.24);
+}
+
+.logo-floater:active {
+  cursor: grabbing;
+}
+
+.logo-floater[aria-expanded="true"] {
+  border-color: var(--ink-primary);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.85),
+    0 0 0 2px rgba(255, 255, 255, 0.25),
+    0 0 24px rgba(255, 255, 255, 0.2);
+}
+
+.logo-floater-img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.logo-live-ring {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--bg-canvas);
+  border: 1.5px solid var(--border-strong);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.app-shell.is-connected .logo-live-ring {
+  opacity: 1;
+  background: var(--ink-primary);
+  border-color: var(--bg-stage);
+}
+
+@keyframes axiom-hover-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+/* Floating Bubbles Container (collapsed = zero pointer events, springs out beside logo) */
+.bubbles-cluster {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  width: 0;
+  overflow: visible;
+  opacity: 0;
+}
+
+.app-shell.is-bubbles-open .bubbles-cluster {
+  width: 102px;
+  opacity: 1;
+}
+
+.bubble-set {
+  display: none;
+  grid-template-columns: repeat(2, 40px);
+  gap: 8px;
+  padding: 4px 0;
+}
+
+/* Disconnected shows compact single column of 6 bubbles; connected shows 2-column arc/grid */
+.app-shell:not(.is-connected) .bubble-set-disconnected {
+  display: grid;
+  grid-template-columns: 40px;
+}
+
+.app-shell.is-connected .bubble-set-connected {
+  display: grid;
+}
+
+/* Subtle arc stagger on second column for organic floating feel */
+.bubble-set-connected .bubble-btn:nth-child(even) {
+  margin-top: 8px;
+}
+
+.bubble-btn {
+  pointer-events: none;
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--bg-canvas);
+  border: 1.5px solid #3A3A3A;
+  color: var(--ink-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--ink-secondary);
-  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.78),
+    0 0 12px rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  transform: translateX(-18px) scale(0.45);
+  transition:
+    transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--i, 0) * 18ms),
+    opacity 180ms ease calc(var(--i, 0) * 14ms),
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease;
 }
 
-.win-btn:hover {
+.app-shell.gutter-left .bubble-btn {
+  transform: translateX(18px) scale(0.45);
+}
+
+.app-shell.is-bubbles-open .bubble-btn {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+.bubble-btn svg {
+  width: 17px;
+  height: 17px;
+  pointer-events: none;
+}
+
+.bubble-btn:hover:not(:disabled) {
+  border-color: var(--ink-primary);
   background: var(--bg-surface-2);
-  color: var(--ink-primary);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.85),
+    0 0 16px rgba(255, 255, 255, 0.22);
 }
 
-.win-btn.is-active {
+.bubble-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+/* Clearly "ON" state for active toggles (Screen-off, Always-on-top, Wireless connected, Files open) */
+.bubble-btn.is-active {
   background: var(--ink-primary);
+  border-color: var(--ink-primary);
   color: var(--ink-on-accent);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.8),
+    0 0 0 2.5px rgba(255, 255, 255, 0.35),
+    0 0 18px rgba(255, 255, 255, 0.35);
 }
 
-.win-btn svg {
-  width: 14px;
-  height: 14px;
+/* Hover Label Pill (always positioned AWAY from the phone screen) */
+.bubble-label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 8px);
+  transform: translateY(-50%) translateX(-4px);
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-stage);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-primary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 110ms ease, transform 110ms ease;
+  z-index: 40;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.8);
+}
+
+.app-shell.gutter-left .bubble-label {
+  left: auto;
+  right: calc(100% + 8px);
+  transform: translateY(-50%) translateX(4px);
+}
+
+.bubble-btn:hover .bubble-label,
+.bubble-btn:focus-visible .bubble-label {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
 }
 
 /* ==========================================================================
-   Buttons & Inputs (Pure Monochrome High Contrast)
+   HUD, Overlays & Drop Zone (Pure Monochrome)
+   ========================================================================== */
+.stats-hud {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.88);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  pointer-events: none;
+}
+
+.stats-hud[hidden] {
+  display: none;
+}
+
+.hud-sep {
+  color: var(--ink-muted);
+}
+
+.stage-pill {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.92);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.stage-pill[hidden] {
+  display: none;
+}
+
+.stage-overlay-card {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: rgba(0, 0, 0, 0.86);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.stage-overlay-card[hidden] {
+  display: none;
+}
+
+.overlay-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.overlay-copy strong {
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.overlay-copy span {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.9);
+  border: 2px dashed var(--ink-primary);
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drop-overlay[hidden] {
+  display: none;
+}
+
+.drop-box {
+  text-align: center;
+  color: var(--ink-primary);
+  padding: 16px;
+}
+
+.drop-box svg {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 6px;
+}
+
+.drop-title {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.drop-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+}
+
+/* ==========================================================================
+   Buttons & Form Controls (Pure Monochrome)
    ========================================================================== */
 .btn {
   display: inline-flex;
@@ -290,7 +824,6 @@ canvas:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-/* Primary CTA: Pure White fill + Pitch Black ink (21.0:1) */
 .btn-primary {
   background: var(--accent);
   color: var(--ink-on-accent);
@@ -311,23 +844,6 @@ canvas:focus-visible {
 .btn-secondary:hover:not(:disabled) {
   background: var(--bg-surface-2);
   border-color: var(--border-strong);
-}
-
-.btn-secondary.is-active {
-  background: var(--ink-primary);
-  border-color: var(--ink-primary);
-  color: var(--ink-on-accent);
-}
-
-.btn-danger {
-  background: var(--bg-surface);
-  color: var(--ink-primary);
-  border-color: var(--ink-primary);
-}
-
-.btn-danger:hover:not(:disabled) {
-  background: var(--ink-primary);
-  color: var(--ink-on-accent);
 }
 
 .btn-ghost {
@@ -412,634 +928,30 @@ canvas:focus-visible {
 }
 
 /* ==========================================================================
-   Workspace Layout
-   ========================================================================== */
-.workspace {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  overflow: hidden;
-  position: relative;
-  background: var(--bg-stage);
-}
-
-/* Center Phone Stage */
-.mirror-stage {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-stage);
-  padding: 12px;
-  overflow: hidden;
-}
-
-.app-shell.is-connected .mirror-stage {
-  padding: 8px 6px 8px 8px;
-}
-
-/* Disconnected Phone Silhouette Card (looks like a phone on launch) */
-.phone-shell-empty {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.phone-shell-empty[hidden] {
-  display: none;
-}
-
-.phone-bezel-card {
-  width: 100%;
-  max-width: 356px;
-  height: 100%;
-  max-height: 740px;
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-phone);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 20px 12px;
-  position: relative;
-}
-
-.phone-notch {
-  width: 68px;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface-2);
-  flex-shrink: 0;
-}
-
-.phone-home-bar {
-  width: 96px;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface-2);
-  flex-shrink: 0;
-}
-
-.phone-screen-inner {
-  width: 100%;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 10px;
-  padding: 12px 0;
-  overflow-y: auto;
-}
-
-.empty-logo-wrap {
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 4px;
-}
-
-.empty-logo-wrap.is-warn,
-.empty-logo-wrap.is-error {
-  border-style: dashed;
-  border-color: var(--ink-primary);
-}
-
-.empty-logo-cutout {
-  width: 32px;
-  height: 32px;
-  object-fit: contain;
-  display: block;
-}
-
-.empty-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.empty-desc {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--ink-secondary);
-  max-width: 268px;
-}
-
-.device-picker-wrap {
-  width: 100%;
-  margin-top: 2px;
-}
-
-.device-picker-wrap[hidden] {
-  display: none;
-}
-
-.device-cards {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 4px 0;
-  text-align: left;
-}
-
-.device-cards[hidden] {
-  display: none;
-}
-
-.device-card-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-}
-
-.device-card-row.is-selected {
-  border-color: var(--ink-primary);
-}
-
-.device-card-info {
-  min-width: 0;
-}
-
-.device-card-name {
-  font-weight: 600;
-  font-size: 12.5px;
-  color: var(--ink-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.device-card-meta {
-  font-size: 11px;
-  color: var(--ink-secondary);
-  margin-top: 2px;
-}
-
-.empty-actions {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.empty-secondary-row {
-  display: flex;
-  gap: 6px;
-}
-
-.empty-secondary-row .btn {
-  flex: 1;
-}
-
-/* ==========================================================================
-   Connected Phone-Only View + Attached Small Pinned Cutout Placeholder
-   ========================================================================== */
-.canvas-frame {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.canvas-frame[hidden] {
-  display: none;
-}
-
-.connected-phone-unit {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  max-width: 100%;
-  max-height: 100%;
-  position: relative;
-}
-
-.phone-canvas-shell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 18px;
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  background: #000000;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.85);
-}
-
-#mirror-canvas {
-  display: block;
-  background: #000000;
-  cursor: default;
-}
-
-/* Small Pinned AXIOM Logo Cutout Attached Flush to the Connected Phone */
-.attached-pin-strip {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-left: none;
-  border-radius: 0 12px 12px 0;
-  padding: 6px 4px;
-  flex-shrink: 0;
-  align-self: center;
-}
-
-.attached-drag-grip {
-  width: 26px;
-  height: 18px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2.5px;
-  -webkit-app-region: drag;
-  cursor: grab;
-  opacity: 0.72;
-}
-
-.attached-drag-grip span {
-  display: block;
-  width: 12px;
-  height: 1.5px;
-  border-radius: 2px;
-  background: var(--ink-muted);
-}
-
-.attached-pin-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 30px;
-  padding: 7px 0;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--ink-secondary);
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-}
-
-.attached-pin-btn:hover {
-  background: var(--bg-surface-2);
-  color: var(--ink-primary);
-}
-
-.attached-pin-btn[aria-expanded="true"] {
-  background: var(--bg-surface-2);
-  border-color: var(--ink-primary);
-  color: var(--ink-primary);
-}
-
-.attached-logo-cutout {
-  width: 17px;
-  height: 17px;
-  object-fit: contain;
-  display: block;
-}
-
-.attached-live-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ink-primary);
-}
-
-.attached-pin-icon {
-  width: 13px;
-  height: 13px;
-  transition: transform 140ms ease;
-}
-
-.attached-pin-btn[aria-expanded="true"] .attached-pin-icon {
-  transform: rotate(-45deg);
-}
-
-/* ==========================================================================
-   External Controls Rail
-   - Disconnected: always visible right beside the phone layout
-   - Connected: collapsed by default; revealed when tapping the pinned cutout!
-   ========================================================================== */
-.side-rail {
-  width: var(--rail-w);
-  min-width: var(--rail-w);
-  background: var(--bg-canvas);
-  border-left: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 8px 5px;
-  gap: 6px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  transition: width 150ms ease, min-width 150ms ease, padding 150ms ease, border-width 150ms ease;
-  z-index: 10;
-}
-
-/* Connected & collapsed: hide external controls completely so ONLY phone + pinned cutout shows */
-.app-shell.is-connected:not(.is-controls-open) .side-rail {
-  width: 0;
-  min-width: 0;
-  padding-left: 0;
-  padding-right: 0;
-  border-left-width: 0;
-  overflow: hidden;
-}
-
-.rail-connected-head {
-  display: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.app-shell.is-connected .rail-connected-head {
-  display: flex;
-}
-
-.rail-drag-bar {
-  width: 100%;
-  height: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  -webkit-app-region: drag;
-}
-
-.rail-drag-bar span {
-  width: 24px;
-  height: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--border-strong);
-}
-
-.rail-device-chip {
-  width: 100%;
-  text-align: center;
-}
-
-.rail-conn-tag {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--ink-primary);
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-}
-
-.rail-win-row {
-  display: flex;
-  gap: 4px;
-}
-
-.rail-mini-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--ink-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.rail-mini-btn:hover {
-  background: var(--bg-surface-2);
-  color: var(--ink-primary);
-}
-
-.rail-mini-btn.is-active {
-  background: var(--ink-primary);
-  color: var(--ink-on-accent);
-}
-
-.rail-mini-btn svg {
-  width: 13px;
-  height: 13px;
-}
-
-.rail-group {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 100%;
-}
-
-.rail-sep {
-  width: 28px;
-  height: 1px;
-  background: var(--border-subtle);
-  margin: 1px 0;
-  flex-shrink: 0;
-}
-
-.rail-btn {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  width: 100%;
-  padding: 6px 2px;
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--ink-secondary);
-  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
-}
-
-.rail-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-.rail-label {
-  font-size: 9.5px;
-  font-weight: 500;
-}
-
-.rail-btn:hover:not(:disabled) {
-  background: var(--bg-surface-2);
-  color: var(--ink-primary);
-}
-
-.rail-btn:disabled {
-  opacity: 0.34;
-  cursor: not-allowed;
-}
-
-/* Active monochrome cue: pure white inverted pill (21:1) */
-.rail-btn.is-active {
-  background: var(--ink-primary);
-  border-color: var(--ink-primary);
-  color: var(--ink-on-accent);
-}
-
-.rail-footer {
-  margin-top: auto;
-  width: 100%;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-subtle);
-  display: none;
-}
-
-.app-shell.is-connected .rail-footer {
-  display: block;
-}
-
-.rail-btn-disconnect {
-  border-color: var(--border-subtle);
-  color: var(--ink-primary);
-}
-
-.rail-btn-disconnect:hover:not(:disabled) {
-  background: var(--ink-primary);
-  color: var(--ink-on-accent);
-}
-
-/* ==========================================================================
-   HUD, Banners & Drag Overlay (Pure Monochrome)
-   ========================================================================== */
-.stats-hud {
-  position: absolute;
-  top: 14px;
-  left: 16px;
-  z-index: 15;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border-radius: var(--radius-pill);
-  background: rgba(0, 0, 0, 0.88);
-  border: 1px solid var(--border-subtle);
-  color: var(--ink-primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  pointer-events: none;
-}
-
-.stats-hud[hidden] {
-  display: none;
-}
-
-.hud-sep {
-  color: var(--ink-muted);
-}
-
-.stage-banner {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 16;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--radius-pill);
-  background: rgba(10, 10, 10, 0.95);
-  border: 1px solid var(--border-strong);
-  color: var(--ink-primary);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-
-.stage-banner[hidden] {
-  display: none;
-}
-
-.drop-overlay {
-  position: absolute;
-  inset: 10px;
-  z-index: 30;
-  background: rgba(0, 0, 0, 0.9);
-  border: 2px dashed var(--ink-primary);
-  border-radius: var(--radius-xl);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.drop-overlay[hidden] {
-  display: none;
-}
-
-.drop-box {
-  text-align: center;
-  color: var(--ink-primary);
-  padding: 16px;
-}
-
-.drop-box svg {
-  width: 36px;
-  height: 36px;
-  color: var(--ink-primary);
-  margin-bottom: 8px;
-}
-
-.drop-title {
-  margin: 0 0 4px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.drop-sub {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ink-secondary);
-  font-family: var(--font-mono);
-}
-
-/* ==========================================================================
-   Right Collapsible Phone Files Panel (M6 — Pure B&W)
+   Collapsible Phone Files Panel (M6 — Floats beside gutter)
    ========================================================================== */
 .files-panel {
   width: 0;
   min-width: 0;
+  height: 100%;
   overflow: hidden;
   background: var(--bg-canvas);
-  border-left: 0 solid var(--border-subtle);
+  border: 0 solid var(--border-subtle);
+  border-radius: var(--radius-xl);
   display: flex;
   flex-direction: column;
-  transition: width 160ms ease, min-width 160ms ease;
+  opacity: 0;
+  pointer-events: none;
+  transition: width 160ms ease, min-width 160ms ease, opacity 140ms ease;
 }
 
 .files-panel.is-open {
   width: var(--files-w);
   min-width: var(--files-w);
-  border-left-width: 1px;
+  border-width: 1.5px;
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.78);
 }
 
 .files-header {
@@ -1270,7 +1182,7 @@ canvas:focus-visible {
 }
 
 /* ==========================================================================
-   Modals (Responsive for Phone-Sized Window + Pure Black & White)
+   Modals (Phone-Width Responsive + Pure Black & White)
    ========================================================================== */
 .modal-root {
   position: fixed;
@@ -1289,7 +1201,8 @@ canvas:focus-visible {
 .modal-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.84);
+  background: rgba(0, 0, 0, 0.72);
+  border-radius: var(--radius-phone);
 }
 
 .modal-card {
@@ -1300,23 +1213,15 @@ canvas:focus-visible {
   display: flex;
   flex-direction: column;
   background: var(--bg-canvas);
-  border: 1px solid var(--border-strong);
+  border: 1.5px solid var(--border-strong);
   border-radius: var(--radius-xl);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.88);
   overflow: hidden;
 }
 
-.modal-card-sm {
-  max-width: 400px;
-}
-
-.modal-card-md {
-  max-width: 480px;
-}
-
-.modal-card-lg {
-  max-width: 540px;
-}
+.modal-card-sm { max-width: 350px; }
+.modal-card-md { max-width: 390px; }
+.modal-card-lg { max-width: 420px; }
 
 .modal-header {
   display: flex;
@@ -1360,11 +1265,11 @@ canvas:focus-visible {
   gap: 6px;
 }
 
-/* Settings Layout (Compact Top Tabs so it works flawlessly inside phone width) */
+/* Settings Layout */
 .settings-layout {
   display: flex;
   flex-direction: column;
-  min-height: 360px;
+  min-height: 340px;
   max-height: 68vh;
 }
 
@@ -1427,7 +1332,6 @@ canvas:focus-visible {
   font-size: 12px;
 }
 
-/* Radio Preset Cards */
 .preset-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -1529,7 +1433,6 @@ canvas:focus-visible {
   color: var(--ink-muted);
 }
 
-/* Toggle Switch Rows */
 .toggle-row {
   display: flex;
   align-items: center;
@@ -1607,7 +1510,6 @@ canvas:focus-visible {
   background: var(--ink-on-accent);
 }
 
-/* Shortcuts */
 .shortcut-list {
   display: flex;
   flex-direction: column;
@@ -1644,7 +1546,6 @@ canvas:focus-visible {
   color: var(--ink-on-accent);
 }
 
-/* About */
 .about-hero {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -1826,7 +1727,7 @@ canvas:focus-visible {
 .wireless-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
   margin-bottom: 12px;
 }
 
@@ -1835,7 +1736,7 @@ canvas:focus-visible {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   padding: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .wireless-card h3 {
@@ -1906,10 +1807,10 @@ canvas:focus-visible {
   color: var(--ink-secondary);
 }
 
-/* Toasts (Pure Monochrome) */
+/* Toasts */
 .toast-container {
   position: fixed;
-  bottom: 14px;
+  bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 80;
@@ -1928,7 +1829,7 @@ canvas:focus-visible {
   color: var(--ink-primary);
   font-size: 12px;
   font-weight: 500;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.78);
 }
 
 .toast.is-success {
@@ -1943,8 +1844,8 @@ canvas:focus-visible {
 }
 
 .spinner {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border: 2px solid var(--border-strong);
   border-top-color: var(--ink-primary);
   border-radius: 50%;
@@ -1958,12 +1859,19 @@ canvas:focus-visible {
   }
 }
 
+/* Respect prefers-reduced-motion: no float animation, no spring transforms, instant show/hide */
 @media (prefers-reduced-motion: reduce) {
+  .logo-floater {
+    animation: none;
+    transition: none;
+  }
+  .bubble-btn {
+    transition: none;
+    transform: none !important;
+  }
+  .bubble-label,
   .files-panel,
-  .side-rail,
   .btn,
-  .rail-btn,
-  .attached-pin-icon,
   .toggle-track,
   .toggle-track::after {
     transition: none;

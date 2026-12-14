@@ -24,9 +24,13 @@ contextBridge.exposeInMainWorld('axiom', {
   toggleFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
   setLayoutSize: (size) => ipcRenderer.invoke('window:set-layout-size', size),
   getWindowBounds: () => ipcRenderer.invoke('window:get-bounds'),
+  setIgnoreMouseEvents: (ignore) => ipcRenderer.send('window:set-ignore-mouse', Boolean(ignore)),
+  startWindowDrag: () => ipcRenderer.send('window:drag-start'),
+  moveWindowDrag: () => ipcRenderer.send('window:drag-move'),
+  endWindowDrag: () => ipcRenderer.send('window:drag-end'),
   windowMinimize: () => ipcRenderer.send('window:minimize'),
   windowMaximize: () => ipcRenderer.send('window:maximize'),
-  windowClose: () => ipcRenderer.send('window:close'),
+  windowClose: () => ipcRenderer.invoke('window:clean-close'),
 
   // Input & navigation control (M3)
   sendTouch: (payload) => ipcRenderer.send('control:touch', payload),
@@ -86,4 +90,5 @@ contextBridge.exposeInMainWorld('axiom', {
   onTransferUpdate: (cb) => subscribe('files:transfer-update', cb),
   onWirelessReconnect: (cb) => subscribe('wireless:reconnect-status', cb),
   onWindowState: (cb) => subscribe('window:state-changed', cb),
+  onGutterSide: (cb) => subscribe('window:gutter-side', cb),
 });
