@@ -268,7 +268,9 @@ class DeviceServerSession extends EventEmitter {
       ];
 
       if (stayAwake) {
-        serverArgs.push('stay_awake=true');
+        // keep_active=true keeps the phone awake on BOTH USB and Wi-Fi (battery)
+        // even while physical display power is turned off (16 bytes vs 15 for stay_awake=true).
+        serverArgs.push('keep_active=true');
       }
       if (!clipboardAutosync) {
         serverArgs.push('clipboard_autosync=false');

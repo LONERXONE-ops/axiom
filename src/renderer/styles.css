@@ -30,11 +30,11 @@
   --ink-on-accent: #000000;
 
   /* Concentric Radius Ladder */
-  --radius-phone: 28px;
-  --radius-xl: 14px;
-  --radius-lg: 10px;
-  --radius-md: 8px;
-  --radius-sm: 6px;
+  --radius-phone: 22px;
+  --radius-xl: 12px;
+  --radius-lg: 9px;
+  --radius-md: 7px;
+  --radius-sm: 5px;
   --radius-pill: 999px;
 
   /* Typography */
@@ -42,7 +42,7 @@
   --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Layout */
-  --files-w: 312px;
+  --files-w: 288px;
 }
 
 *,
@@ -114,7 +114,7 @@ canvas:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 10px;
+  padding: 6px;
   background: transparent;
 }
 
@@ -123,7 +123,7 @@ canvas:focus-visible {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  gap: 14px;
+  gap: 8px;
   width: 100%;
   height: 100%;
 }
@@ -141,24 +141,24 @@ canvas:focus-visible {
   display: flex;
   flex-direction: column;
   height: 100%;
-  width: 344px;
+  width: 276px;
   flex-shrink: 0;
   background: var(--bg-stage);
   border: 1.5px solid var(--border-subtle);
   border-radius: var(--radius-phone);
   overflow: hidden;
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 .app-shell.is-connected .phone-cutout {
   width: auto;
-  min-width: 240px;
+  min-width: 196px;
 }
 
 /* Minimal top bezel drag strip: lets user drag phone window without interfering with touch */
 .phone-drag-bezel {
-  height: 18px;
-  min-height: 18px;
+  height: 15px;
+  min-height: 15px;
   width: 100%;
   display: flex;
   align-items: center;
@@ -174,23 +174,23 @@ canvas:focus-visible {
 }
 
 .phone-bezel-pill {
-  width: 52px;
-  height: 4px;
+  width: 42px;
+  height: 3.5px;
   border-radius: var(--radius-pill);
   background: var(--bg-surface-2);
 }
 
 .phone-conn-chip {
   position: absolute;
-  right: 16px;
+  right: 12px;
   top: 50%;
   transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 9.5px;
+  gap: 3px;
+  font-size: 8.5px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--ink-secondary);
 }
 
@@ -244,7 +244,7 @@ canvas:focus-visible {
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 20px 12px;
+  padding: 12px 14px 10px;
   background: var(--bg-canvas);
   cursor: grab;
 }
@@ -265,14 +265,14 @@ canvas:focus-visible {
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 10px;
+  gap: 8px;
   overflow-y: auto;
 }
 
 .empty-logo-ring {
-  width: 54px;
-  height: 54px;
-  border-radius: 16px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   display: flex;
@@ -287,8 +287,8 @@ canvas:focus-visible {
 }
 
 .empty-logo-img {
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   object-fit: contain;
   display: block;
 }
@@ -296,19 +296,19 @@ canvas:focus-visible {
 .empty-brand-row {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
 }
 
 .brand-wordmark {
   font-weight: 700;
-  font-size: 12px;
-  letter-spacing: 0.2em;
+  font-size: 11px;
+  letter-spacing: 0.18em;
   color: var(--ink-primary);
 }
 
 .status-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   border: 1.5px solid var(--ink-muted);
   background: transparent;
@@ -326,22 +326,22 @@ canvas:focus-visible {
 }
 
 .status-text {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-secondary);
 }
 
 .empty-title {
-  margin: 2px 0 0;
-  font-size: 16px;
+  margin: 0;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .empty-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 11.5px;
   color: var(--ink-secondary);
-  max-width: 260px;
+  max-width: 230px;
 }
 
 .device-picker-wrap {
@@ -435,7 +435,7 @@ canvas:focus-visible {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 12px;
+  gap: 7px;
   height: 100%;
   flex-shrink: 0;
   position: relative;
@@ -446,12 +446,12 @@ canvas:focus-visible {
   flex-direction: row-reverse;
 }
 
-/* Hovering AXIOM Logo — floating beside phone, NEVER attached or pinned inside */
+/* Hovering AXIOM Logo — compact, close beside phone, NEVER attached or pinned inside */
 .logo-floater {
   pointer-events: auto;
   position: relative;
-  width: 48px;
-  height: 48px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   background: var(--bg-canvas);
   border: 1.5px solid #3A3A3A;
@@ -460,8 +460,8 @@ canvas:focus-visible {
   justify-content: center;
   flex-shrink: 0;
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.78),
-    0 0 18px rgba(255, 255, 255, 0.12);
+    0 8px 20px rgba(0, 0, 0, 0.78),
+    0 0 14px rgba(255, 255, 255, 0.12);
   animation: axiom-hover-float 3.6s ease-in-out infinite;
   transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), border-color 140ms ease, box-shadow 140ms ease;
   cursor: grab;
@@ -470,8 +470,8 @@ canvas:focus-visible {
 .logo-floater:hover {
   border-color: var(--ink-primary);
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.85),
-    0 0 22px rgba(255, 255, 255, 0.24);
+    0 10px 24px rgba(0, 0, 0, 0.85),
+    0 0 18px rgba(255, 255, 255, 0.24);
 }
 
 .logo-floater:active {
@@ -481,14 +481,14 @@ canvas:focus-visible {
 .logo-floater[aria-expanded="true"] {
   border-color: var(--ink-primary);
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.85),
+    0 8px 20px rgba(0, 0, 0, 0.85),
     0 0 0 2px rgba(255, 255, 255, 0.25),
-    0 0 24px rgba(255, 255, 255, 0.2);
+    0 0 18px rgba(255, 255, 255, 0.2);
 }
 
 .logo-floater-img {
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
   object-fit: contain;
   display: block;
   pointer-events: none;
@@ -496,10 +496,10 @@ canvas:focus-visible {
 
 .logo-live-ring {
   position: absolute;
-  bottom: 2px;
-  right: 2px;
-  width: 9px;
-  height: 9px;
+  bottom: 1px;
+  right: 1px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--bg-canvas);
   border: 1.5px solid var(--border-strong);
@@ -518,7 +518,7 @@ canvas:focus-visible {
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-4px);
+    transform: translateY(-2.5px);
   }
 }
 
@@ -533,21 +533,21 @@ canvas:focus-visible {
 }
 
 .app-shell.is-bubbles-open .bubbles-cluster {
-  width: 102px;
+  width: 70px;
   opacity: 1;
 }
 
 .bubble-set {
   display: none;
-  grid-template-columns: repeat(2, 40px);
-  gap: 8px;
-  padding: 4px 0;
+  grid-template-columns: repeat(2, 30px);
+  gap: 5px;
+  padding: 2px 0;
 }
 
 /* Disconnected shows compact single column of 6 bubbles; connected shows 2-column arc/grid */
 .app-shell:not(.is-connected) .bubble-set-disconnected {
   display: grid;
-  grid-template-columns: 40px;
+  grid-template-columns: 30px;
 }
 
 .app-shell.is-connected .bubble-set-connected {
@@ -556,29 +556,29 @@ canvas:focus-visible {
 
 /* Subtle arc stagger on second column for organic floating feel */
 .bubble-set-connected .bubble-btn:nth-child(even) {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .bubble-btn {
   pointer-events: none;
   position: relative;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--bg-canvas);
-  border: 1.5px solid #3A3A3A;
+  border: 1.25px solid #3A3A3A;
   color: var(--ink-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-shadow:
-    0 8px 20px rgba(0, 0, 0, 0.78),
-    0 0 12px rgba(255, 255, 255, 0.08);
+    0 6px 14px rgba(0, 0, 0, 0.78),
+    0 0 10px rgba(255, 255, 255, 0.08);
   opacity: 0;
-  transform: translateX(-18px) scale(0.45);
+  transform: translateX(-14px) scale(0.45);
   transition:
-    transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--i, 0) * 18ms),
-    opacity 180ms ease calc(var(--i, 0) * 14ms),
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--i, 0) * 16ms),
+    opacity 160ms ease calc(var(--i, 0) * 12ms),
     background-color 120ms ease,
     border-color 120ms ease,
     color 120ms ease,
@@ -586,7 +586,7 @@ canvas:focus-visible {
 }
 
 .app-shell.gutter-left .bubble-btn {
-  transform: translateX(18px) scale(0.45);
+  transform: translateX(14px) scale(0.45);
 }
 
 .app-shell.is-bubbles-open .bubble-btn {
@@ -596,8 +596,8 @@ canvas:focus-visible {
 }
 
 .bubble-btn svg {
-  width: 17px;
-  height: 17px;
+  width: 14px;
+  height: 14px;
   pointer-events: none;
 }
 
@@ -605,8 +605,8 @@ canvas:focus-visible {
   border-color: var(--ink-primary);
   background: var(--bg-surface-2);
   box-shadow:
-    0 10px 24px rgba(0, 0, 0, 0.85),
-    0 0 16px rgba(255, 255, 255, 0.22);
+    0 8px 18px rgba(0, 0, 0, 0.85),
+    0 0 12px rgba(255, 255, 255, 0.22);
 }
 
 .bubble-btn:disabled {
@@ -620,35 +620,35 @@ canvas:focus-visible {
   border-color: var(--ink-primary);
   color: var(--ink-on-accent);
   box-shadow:
-    0 8px 22px rgba(0, 0, 0, 0.8),
-    0 0 0 2.5px rgba(255, 255, 255, 0.35),
-    0 0 18px rgba(255, 255, 255, 0.35);
+    0 6px 16px rgba(0, 0, 0, 0.8),
+    0 0 0 2px rgba(255, 255, 255, 0.35),
+    0 0 14px rgba(255, 255, 255, 0.32);
 }
 
 /* Hover Label Pill (always positioned AWAY from the phone screen) */
 .bubble-label {
   position: absolute;
   top: 50%;
-  left: calc(100% + 8px);
+  left: calc(100% + 6px);
   transform: translateY(-50%) translateX(-4px);
-  padding: 3px 8px;
+  padding: 2px 6px;
   border-radius: var(--radius-pill);
   background: var(--bg-stage);
   border: 1px solid var(--border-strong);
   color: var(--ink-primary);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
   transition: opacity 110ms ease, transform 110ms ease;
   z-index: 40;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.8);
 }
 
 .app-shell.gutter-left .bubble-label {
   left: auto;
-  right: calc(100% + 8px);
+  right: calc(100% + 6px);
   transform: translateY(-50%) translateX(4px);
 }
 

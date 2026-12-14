@@ -402,7 +402,11 @@ class ControlChannel extends EventEmitter {
   pressNav(action) {
     switch (action) {
       case 'back':
-        return this.sendBackOrScreenOn();
+        // In screen-off mode, inject KEYCODE_BACK directly so Back works cleanly
+        // without accidentally waking the physical phone display.
+        return this._displayPowerOn
+          ? this.sendBackOrScreenOn()
+          : this.pressKey(ANDROID_KEYCODE.BACK);
       case 'home':
         return this.pressKey(ANDROID_KEYCODE.HOME);
       case 'recents':

@@ -45,6 +45,7 @@ let manualDisconnect = false;
 let transparencySupported = true;
 let windowDragState = null;
 let lastGutterSide = 'right';
+let pendingScreenOffOnFirstSession = false;
 
 function sendToRenderer(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
@@ -106,10 +107,10 @@ function getCurrentDisplayWorkArea() {
 }
 
 function clampBoundsToWorkArea(bounds, workArea) {
-  const maxW = Math.max(320, workArea.width - 16);
-  const maxH = Math.max(500, workArea.height - 16);
-  const width = Math.max(320, Math.min(maxW, Math.round(bounds.width)));
-  const height = Math.max(500, Math.min(maxH, Math.round(bounds.height)));
+  const maxW = Math.max(260, workArea.width - 16);
+  const maxH = Math.max(420, workArea.height - 16);
+  const width = Math.max(260, Math.min(maxW, Math.round(bounds.width)));
+  const height = Math.max(420, Math.min(maxH, Math.round(bounds.height)));
   const minX = workArea.x;
   const maxX = workArea.x + workArea.width - width;
   const minY = workArea.y;
@@ -153,8 +154,8 @@ function detectTransparencySupport() {
 function createWindow() {
   const settings = settingsStore.getAll();
   const workArea = getCurrentDisplayWorkArea();
-  const initHeight = Math.min(780, Math.max(580, workArea.height - 80));
-  const initWidth = 446; // Phone cutout (~344px) + floating logo gutter (~90px) + padding
+  const initHeight = Math.min(600, Math.max(480, workArea.height - 120));
+  const initWidth = 342; // Compact phone cutout (~276px) + closer hovering logo gutter (~50px) + padding
   const startX = workArea.x + Math.round((workArea.width - initWidth) / 2);
   const startY = workArea.y + Math.round((workArea.height - initHeight) / 2);
 
@@ -165,8 +166,8 @@ function createWindow() {
     y: startY,
     width: initWidth,
     height: initHeight,
-    minWidth: 320,
-    minHeight: 500,
+    minWidth: 260,
+    minHeight: 420,
     transparent: useTransparent,
     backgroundColor: useTransparent ? '#00000000' : '#000000',
     hasShadow: false,
@@ -315,13 +316,15 @@ async function connectToDevice(serial) {
     };
     broadcastSessionState();
 
-    // M4: Apply "Turn phone screen off while connected" automatically if enabled
-    if (settings.screenOffOnConnect) {
+    // M4: Apply "Turn phone screen off while connected" cleanly once first session frame is live
+    pendingScreenOffOnFirstSession = Boolean(settings.screenOffOnConnect);
+    if (pendingScreenOffOnFirstSession) {
       setTimeout(() => {
-        if (controlChannel.isConnected) {
+        if (pendingScreenOffOnFirstSession && controlChannel.isConnected) {
+          pendingScreenOffOnFirstSession = false;
           controlChannel.setDisplayPower(false);
         }
-      }, 220);
+      }, 750);
     }
 
     return { ok: true, session: { ...activeSessionInfo } };
@@ -419,6 +422,16 @@ function registerServicesAndIpc() {
     activeSessionInfo.screenWidth = session.width;
     activeSessionInfo.screenHeight = session.height;
     sendToRenderer('video:session', session);
+
+    // Apply screen-off reliably after the display session is live (after server's 500ms power-on)
+    if (pendingScreenOffOnFirstSession && controlChannel.isConnected) {
+      pendingScreenOffOnFirstSession = false;
+      setTimeout(() => {
+        if (controlChannel.isConnected && controlChannel.displayPowerOn) {
+          controlChannel.setDisplayPower(false);
+        }
+      }, 150);
+    }
   });
   serverSession.on('packet', (pkt) => {
     sendToRenderer('video:packet', {
@@ -909,6 +922,9 @@ function registerServicesAndIpc() {
     }
     if (patch && 'clipboardSync' in patch) {
       clipboardSync.setEnabled(updated.clipboardSync);
+    }
+    if (patch && 'screenOffOnConnect' in patch && controlChannel.isConnected) {
+      controlChannel.setDisplayPower(!updated.screenOffOnConnect);
     }
     return updated;
   });

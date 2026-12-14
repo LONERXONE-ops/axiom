@@ -708,3 +708,34 @@ test('Part 2: Wi-Fi preset selection, subnet check, error classifier, and TCP/IP
   assert.deepEqual(ranUsbArgs, ['-s', '192.168.1.77:5555', 'usb']);
   fs.unlinkSync(tmpFile);
 });
+
+test('M4: Screen-off mode sends direct BACK keycode without waking physical display', () => {
+  const written = [];
+  const mockSocket = new EventEmitter();
+  mockSocket.destroyed = false;
+  mockSocket.writable = true;
+  mockSocket.write = (buf) => written.push(buf);
+
+  const control = new ControlChannel();
+  control.attach(mockSocket, 720, 1600);
+
+  // Screen ON: Back uses BACK_OR_SCREEN_ON (type 4)
+  control.pressNav('back');
+  assert.equal(written[0][0], CONTROL_MSG_TYPE.BACK_OR_SCREEN_ON);
+
+  // Turn physical display OFF
+  written.length = 0;
+  control.setDisplayPower(false);
+  assert.equal(control.displayPowerOn, false);
+  assert.deepEqual(written[0], Buffer.from([CONTROL_MSG_TYPE.SET_DISPLAY_POWER, 0]));
+
+  // Screen OFF: Back injects KEYCODE_BACK directly (type 0, keycode 4) so physical screen stays off
+  written.length = 0;
+  control.pressNav('back');
+  assert.equal(written[0][0], CONTROL_MSG_TYPE.INJECT_KEYCODE);
+  assert.equal(written[0].readUInt32BE(2), ANDROID_KEYCODE.BACK);
+  assert.equal(written[1][0], CONTROL_MSG_TYPE.INJECT_KEYCODE);
+  assert.equal(written[1][1], KEY_ACTION.UP);
+
+  control.detach();
+});

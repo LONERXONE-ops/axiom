@@ -93,11 +93,12 @@
     reconnecting: false,
   };
 
-  const GUTTER_COLLAPSED_W = 80;   // Hovering logo + gap + breathing room
-  const GUTTER_EXPANDED_W = 192;   // Hovering logo + spring bubbles + hover label room
-  const FILES_W = 326;             // Files panel + gap
-  const BASE_PHONE_W = 344;
-  const WINDOW_PAD = 24;
+  const GUTTER_COLLAPSED_W = 50;   // Closer compact hovering logo + gap
+  const GUTTER_EXPANDED_W = 148;   // Compact logo + smaller spring bubbles + hover label room
+  const FILES_W = 296;             // Files panel + gap
+  const BASE_PHONE_W = 276;
+  const DEFAULT_PHONE_H = 590;
+  const WINDOW_PAD = 14;
 
   function showToast(message, kind = 'info') {
     const toast = document.createElement('div');
@@ -170,7 +171,7 @@
     if (!stageRect.width || !stageRect.height) return;
 
     const availH = Math.max(180, stageRect.height);
-    const maxW = Math.max(220, Math.round((availH * w) / h));
+    const maxW = Math.max(196, Math.round((availH * w) / h));
     const displayH = Math.min(availH, Math.floor((maxW * h) / w));
     const displayW = Math.max(1, Math.floor((displayH * w) / h));
 
@@ -188,7 +189,7 @@
       const targetW = BASE_PHONE_W + gutterW + extraFiles + WINDOW_PAD;
       const res = await window.axiom.setLayoutSize({
         width: targetW,
-        height: 760,
+        height: DEFAULT_PHONE_H,
         anchorSide: state.gutterSide,
       });
       if (res && res.gutterSide) applyGutterSide(res.gutterSide);
@@ -202,10 +203,10 @@
 
     const bounds = await window.axiom.getWindowBounds();
     const targetH = isLandscape
-      ? Math.min(520, Math.max(400, Math.round((bounds.height || 760) * 0.6)))
-      : Math.max(640, Math.min(820, bounds.height || 760));
-    const innerStageH = targetH - 42;
-    const phoneW = Math.max(250, Math.round((innerStageH * w) / h));
+      ? Math.min(390, Math.max(300, Math.round((bounds.height || DEFAULT_PHONE_H) * 0.6)))
+      : Math.max(480, Math.min(620, bounds.height || DEFAULT_PHONE_H));
+    const innerStageH = targetH - 30;
+    const phoneW = Math.max(196, Math.round((innerStageH * w) / h));
     const targetW = phoneW + gutterW + extraFiles + WINDOW_PAD;
 
     const res = await window.axiom.setLayoutSize({
@@ -654,7 +655,14 @@
   async function toggleDisplayPower() {
     const nextOn = !state.session.displayPowerOn;
     const res = await window.axiom.setDisplayPower(nextOn);
-    if (!res.ok && res.error) showToast(res.error, 'error');
+    if (!res.ok && res.error) {
+      showToast(res.error, 'error');
+    } else if (res.ok) {
+      showToast(
+        nextOn ? 'Phone screen turned on' : 'Phone screen off — keep controlling here',
+        'info'
+      );
+    }
   }
 
   // =========================================================================
