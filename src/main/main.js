@@ -13,7 +13,7 @@ const {
   systemPreferences,
 } = require('electron');
 
-const { SettingsStore } = require('./settings');
+const { SettingsStore, resolveStreamOptions } = require('./settings');
 const { AdbManager, isWirelessSerial, getResourcesBaseDir } = require('./adb');
 const { DeviceServerSession } = require('./server');
 const { ControlChannel } = require('./control');
@@ -53,6 +53,7 @@ function sendToRenderer(channel, payload) {
 }
 
 function broadcastSessionState() {
+  if (adbManager) adbManager.setActiveSerial(activeSessionInfo.serial);
   sendToRenderer('session:state-changed', { ...activeSessionInfo });
 }
 
@@ -272,21 +273,24 @@ async function connectToDevice(serial) {
   }
 
   const settings = settingsStore.getAll();
+  const connType = isWirelessSerial(serial) ? 'wifi' : 'usb';
+  const streamOpts = resolveStreamOptions(settings, connType);
+
   activeSessionInfo = {
     ...activeSessionInfo,
     connecting: true,
     connected: false,
     serial,
-    connectionType: isWirelessSerial(serial) ? 'wifi' : 'usb',
+    connectionType: connType,
     displayPowerOn: true,
   };
   broadcastSessionState();
 
   try {
     const started = await serverSession.start(serial, {
-      maxSize: settings.maxSize,
-      maxFps: settings.maxFps,
-      bitrateMbps: settings.bitrateMbps,
+      maxSize: streamOpts.maxSize,
+      maxFps: streamOpts.maxFps,
+      bitrateMbps: streamOpts.bitrateMbps,
       stayAwake: settings.stayAwake,
       clipboardSync: settings.clipboardSync,
     });
@@ -307,6 +311,7 @@ async function connectToDevice(serial) {
       displayPowerOn: true,
       screenWidth: initialW,
       screenHeight: initialH,
+      wifiTuned: streamOpts.wifiTuned,
     };
     broadcastSessionState();
 
@@ -358,6 +363,13 @@ async function disconnectSession(isManual = true) {
   const previousSerial = activeSessionInfo.serial;
   const previousType = activeSessionInfo.connectionType;
 
+  // Security: if manual disconnect and session started via USB tcpip, optionally run `adb usb`
+  if (isManual && previousType === 'wifi') {
+    try {
+      await wirelessManager.cleanupTcpipOnDisconnect(previousSerial);
+    } catch (_) {}
+  }
+
   activeSessionInfo = {
     connected: false,
     connecting: false,
@@ -367,10 +379,11 @@ async function disconnectSession(isManual = true) {
     displayPowerOn: true,
     screenWidth: 0,
     screenHeight: 0,
+    reconnecting: false,
   };
   broadcastSessionState();
 
-  // M7: Auto-reconnect when a wireless session drops unexpectedly
+  // M7: Auto-reconnect when a wireless session drops unexpectedly (backoff 1s,2s,4s,8s,15s)
   if (!isManual && previousType === 'wifi' && previousSerial) {
     wirelessManager.startAutoReconnect(previousSerial, (addr) => {
       connectToDevice(addr).catch((err) => {
@@ -445,11 +458,15 @@ function registerServicesAndIpc() {
     sendToRenderer('wireless:reconnect-status', status);
   });
 
+  wirelessManager.on('state-changed', (wsState) => {
+    sendToRenderer('wireless:state-changed', wsState);
+  });
+
   // === IPC Handlers ===
 
   ipcMain.handle('devices:list', async () => {
     try {
-      const devices = await adbManager.listDevices(true);
+      const devices = await adbManager.listDevices(true, activeSessionInfo.serial);
       return { ok: true, devices };
     } catch (err) {
       return {
@@ -758,7 +775,32 @@ function registerServicesAndIpc() {
     return { ok: fileManager.cancelTransfer(transferId) };
   });
 
-  // Wireless (M7)
+  // Wireless (M7 — full 4-method flow + diagnostics + state machine)
+  ipcMain.handle('wireless:state', () => wirelessManager.getState());
+
+  ipcMain.handle('wireless:check-mdns', async () => wirelessManager.checkMdns());
+
+  ipcMain.handle('wireless:qr-start', async () => {
+    try {
+      return await wirelessManager.startQrPairing({
+        onConnected: (connected) => {
+          if (connected && connected.address) {
+            connectToDevice(connected.address).catch((err) => {
+              sendToRenderer('video:error', { message: `Mirror start failed: ${err.message}` });
+            });
+          }
+        },
+      });
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('wireless:qr-cancel', () => {
+    wirelessManager.cancelQrPairing(true);
+    return { ok: true };
+  });
+
   ipcMain.handle('wireless:go-wireless', async (_event, serial) => {
     const targetSerial = serial || activeSessionInfo.serial;
     if (!targetSerial) return { ok: false, error: 'No USB device connected.' };
@@ -770,6 +812,10 @@ function registerServicesAndIpc() {
         targetSerial,
         activeSessionInfo.deviceName
       );
+      if (res.ok && res.address) {
+        // Automatically switch the running mirror session over to Wi-Fi
+        await connectToDevice(res.address);
+      }
       return res;
     } catch (err) {
       return { ok: false, error: err.message };
@@ -778,7 +824,11 @@ function registerServicesAndIpc() {
 
   ipcMain.handle('wireless:pair', async (_event, params) => {
     try {
-      return await wirelessManager.pairWireless(params);
+      const res = await wirelessManager.pairWithCode(params);
+      if (res.ok && res.autoConnected && res.address) {
+        await connectToDevice(res.address);
+      }
+      return res;
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -787,6 +837,18 @@ function registerServicesAndIpc() {
   ipcMain.handle('wireless:connect', async (_event, address) => {
     try {
       return await wirelessManager.connectAddress(address);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('wireless:reconnect-saved', async (_event, deviceOrAddress) => {
+    try {
+      const res = await wirelessManager.reconnectSavedDevice(deviceOrAddress);
+      if (res.ok && res.address) {
+        await connectToDevice(res.address);
+      }
+      return res;
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -816,8 +878,25 @@ function registerServicesAndIpc() {
   }));
 
   ipcMain.handle('wireless:cancel-reconnect', () => {
-    wirelessManager.stopAutoReconnect();
+    wirelessManager.stopAutoReconnect(true);
     return { ok: true };
+  });
+
+  ipcMain.handle('wireless:diagnostics', async (_event, opts) => {
+    try {
+      return await wirelessManager.runDiagnostics(opts || {});
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('wireless:copy-text', (_event, text) => {
+    try {
+      clipboard.writeText(String(text || ''));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   });
 
   // Settings

@@ -140,6 +140,89 @@ function isWirelessSerial(serial) {
   );
 }
 
+function extractHardwareSerialFromMdnsSerial(serial) {
+  if (!serial) return '';
+  // Format: adb-<HARDWARE_SERIAL>-<random>._adb-tls-connect._tcp
+  const m = String(serial).match(/^adb-([^-.\s]+)-/);
+  return m ? m[1] : '';
+}
+
+/**
+ * Deduplicates adb devices that represent the SAME physical Android phone over
+ * both USB and Wi-Fi (matching hardwareSerial / ro.serialno).
+ * Returns one entry per physical phone with `transports` (e.g. ['usb', 'wifi']),
+ * `usbSerial`, `wifiSerial`, and a combined `connectionBadge`.
+ */
+function dedupeDevices(devices, activeSerial = null) {
+  const byKey = new Map();
+  const order = [];
+
+  for (const dev of devices || []) {
+    const hw =
+      dev.hardwareSerial ||
+      (!isWirelessSerial(dev.serial) ? dev.serial : extractHardwareSerialFromMdnsSerial(dev.serial));
+    const key = hw || dev.serial;
+
+    if (!byKey.has(key)) {
+      const entry = {
+        ...dev,
+        hardwareSerial: hw || dev.serial,
+        usbSerial: dev.connectionType === 'usb' ? dev.serial : null,
+        wifiSerial: dev.connectionType === 'wifi' ? dev.serial : null,
+        transports: [dev.connectionType],
+        connectionBadge: dev.connectionType === 'wifi' ? 'Wi-Fi' : 'USB',
+      };
+      byKey.set(key, entry);
+      order.push(key);
+      continue;
+    }
+
+    const existing = byKey.get(key);
+    if (dev.connectionType === 'usb') existing.usbSerial = dev.serial;
+    if (dev.connectionType === 'wifi') existing.wifiSerial = dev.serial;
+    if (!existing.transports.includes(dev.connectionType)) {
+      existing.transports.push(dev.connectionType);
+    }
+
+    // Prefer active session's transport; otherwise prefer online ('device') over offline;
+    // when both are online, keep USB as primary unless activeSerial is Wi-Fi.
+    const devIsActive = activeSerial && dev.serial === activeSerial;
+    const existingIsActive = activeSerial && existing.serial === activeSerial;
+    const shouldPromote =
+      devIsActive ||
+      (!existingIsActive && existing.state !== 'device' && dev.state === 'device') ||
+      (!existingIsActive &&
+        existing.state === 'device' &&
+        dev.state === 'device' &&
+        existing.connectionType === 'wifi' &&
+        dev.connectionType === 'usb');
+
+    if (shouldPromote) {
+      existing.serial = dev.serial;
+      existing.state = dev.state;
+      existing.statusCode = dev.statusCode;
+      existing.friendlyStatus = dev.friendlyStatus;
+      existing.connectionType = dev.connectionType;
+    }
+
+    if (dev.model && dev.model !== dev.serial && (existing.model === existing.serial || !existing.model)) {
+      existing.model = dev.model;
+    }
+    if (!existing.screenSize && dev.screenSize) existing.screenSize = dev.screenSize;
+    if (!existing.androidVersion && dev.androidVersion) existing.androidVersion = dev.androidVersion;
+    if (!existing.sdkVersion && dev.sdkVersion) existing.sdkVersion = dev.sdkVersion;
+
+    existing.connectionBadge =
+      existing.transports.includes('usb') && existing.transports.includes('wifi')
+        ? 'USB / Wi-Fi'
+        : existing.connectionType === 'wifi'
+        ? 'Wi-Fi'
+        : 'USB';
+  }
+
+  return order.map((k) => byKey.get(k));
+}
+
 function parseDevicesOutput(stdout) {
   const lines = String(stdout || '').split(/\r?\n/);
   const devices = [];
@@ -222,6 +305,11 @@ class AdbManager extends EventEmitter {
     this._pollTimer = null;
     this._lastDevicesJson = '';
     this._deviceDetailsCache = new Map();
+    this._activeSerial = null;
+  }
+
+  setActiveSerial(serial) {
+    this._activeSerial = serial || null;
   }
 
   getExecutablePath() {
@@ -290,7 +378,7 @@ class AdbManager extends EventEmitter {
     return { ok: true };
   }
 
-  async listDevices(enrich = true) {
+  async listDevices(enrich = true, activeSerial = null) {
     let stdout;
     try {
       const res = await this.exec(['devices', '-l'], { timeout: 8000 });
@@ -307,7 +395,7 @@ class AdbManager extends EventEmitter {
     }
 
     const devices = parseDevicesOutput(stdout);
-    if (!enrich) return devices;
+    if (!enrich) return dedupeDevices(devices, activeSerial);
 
     await Promise.all(
       devices.map(async (dev) => {
@@ -330,7 +418,7 @@ class AdbManager extends EventEmitter {
       })
     );
 
-    return devices;
+    return dedupeDevices(devices, activeSerial);
   }
 
   async getDeviceInfo(serial) {
@@ -340,7 +428,7 @@ class AdbManager extends EventEmitter {
           '-s',
           serial,
           'shell',
-          'getprop ro.product.marketname; echo "---"; getprop ro.product.model; echo "---"; getprop ro.product.manufacturer; echo "---"; getprop ro.build.version.release; echo "---"; getprop ro.build.version.sdk',
+          'getprop ro.product.marketname; echo "---"; getprop ro.product.model; echo "---"; getprop ro.product.manufacturer; echo "---"; getprop ro.build.version.release; echo "---"; getprop ro.build.version.sdk; echo "---"; getprop ro.serialno',
         ],
         { timeout: 6000 }
       ),
@@ -355,6 +443,8 @@ class AdbManager extends EventEmitter {
     const manufacturer = parts[2] || '';
     const androidVersion = parts[3] || '';
     const sdkVersion = parseInt(parts[4], 10) || 0;
+    const hardwareSerial =
+      parts[5] || (!isWirelessSerial(serial) ? serial : extractHardwareSerialFromMdnsSerial(serial));
 
     let displayName = marketName || modelProp || serial;
     if (
@@ -373,6 +463,7 @@ class AdbManager extends EventEmitter {
       manufacturer,
       androidVersion,
       sdkVersion,
+      hardwareSerial,
       screenSize,
     };
   }
@@ -505,7 +596,7 @@ class AdbManager extends EventEmitter {
     if (this._pollTimer) return;
     const poll = async () => {
       try {
-        const devices = await this.listDevices(true);
+        const devices = await this.listDevices(true, this._activeSerial);
         const serialized = JSON.stringify(devices);
         if (serialized !== this._lastDevicesJson) {
           this._lastDevicesJson = serialized;
@@ -534,6 +625,8 @@ module.exports = {
   escapeShellArg,
   classifyAdbError,
   parseDevicesOutput,
+  dedupeDevices,
+  extractHardwareSerialFromMdnsSerial,
   parseWmSize,
   isWirelessSerial,
 };

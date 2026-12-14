@@ -74,6 +74,24 @@ Tagging and pushing a release (`git tag v1.0.0 && git push origin v1.0.0`) trigg
 
 ---
 
+## Wireless Test Checklist (Manual)
+
+> **Android 11+ vs. Android 10 & below:**
+> - **Android 11+** includes built-in **Wireless Debugging** over TLS (`_adb-tls-pairing._tcp` and `_adb-tls-connect._tcp`). Ports randomize every time Wireless Debugging is toggled or the phone reboots — AXIOM resolves the current port automatically via mDNS before reconnecting.
+> - **Android 10 & below** (and any phone connected by USB) uses **Via USB (`adb tcpip 5555`)**. When the default security setting *Disable Wi-Fi ADB on disconnect* is enabled, AXIOM runs `adb usb` on manual disconnect to turn port 5555 back off.
+> - **Security note:** Avoid enabling wireless debugging on public or untrusted Wi-Fi networks.
+
+- [ ] **Method 1 — QR Pairing (Android 11+):** Open the Wireless bubble → **QR** tab. On your phone go to **Developer options → Wireless debugging → Pair device with QR code** and scan the QR. Confirm live status advances `Waiting for scan` → `Pairing` → `Paired` → `Connecting` → `Connected` and the mirror starts automatically.
+- [ ] **Method 2 — Pair with Code (Android 11+):** Open **Code** tab, tap **Pair device with pairing code** on phone, enter `IP:port` + 6-digit code, click **Pair & Connect**. Confirm AXIOM pairs and auto-connects via mDNS (or prompts for the manual connect port if mDNS is unavailable).
+- [ ] **Method 3 — Via USB (Android 10 & below / any USB phone):** Connect via USB, open **Via USB** tab, click **Switch USB Phone to Wi-Fi**. Confirm the running session switches to Wi-Fi, the phone appears only **once** in the device picker (deduped with `USB / Wi-Fi` badge), you can unplug the USB cable, and manual Disconnect turns Wi-Fi ADB off (`adb usb`).
+- [ ] **Method 4 — Manual IP:Port:** Open **Manual** tab, type the `IP:port` from Wireless debugging (or `:5555`), click **Connect**, and confirm mirroring starts.
+- [ ] **Saved Devices & Port Change:** Toggle Wireless debugging OFF then ON on Android 11+ (so the port changes), click **Reconnect** next to the saved device in the Wireless panel, and confirm AXIOM finds the new mDNS port and reconnects.
+- [ ] **Drop-and-Reconnect Test:** While mirroring over Wi-Fi, toggle phone Wi-Fi **OFF** for ~5 seconds, then **ON**. Confirm AXIOM displays the **Reconnecting…** overlay inside the phone screen without breaking window layout, retries with backoff (`1s, 2s, 4s, 8s, 15s`), and resumes mirroring automatically when Wi-Fi returns. Repeat and click **Disconnect** mid-retry to verify retries stop immediately.
+- [ ] **Wi-Fi Stream Tuning & Quality Indicator:** Verify Wi-Fi sessions use the Wi-Fi-tuned preset (lower resolution/bitrate unless Custom is selected), display `WI-FI · Good / Fair / Poor`, and show the poor-connection hint when signal degrades.
+- [ ] **Wireless Check Diagnostics:** Open the **Check** tab, click **Wireless check**, verify mDNS, subnet match, and port reachability results, and test **Copy diagnostics**.
+
+---
+
 ## Troubleshooting
 
 | Issue | Fix |

@@ -63,14 +63,21 @@ contextBridge.exposeInMainWorld('axiom', {
   },
 
   // Wireless (M7)
+  getWirelessState: () => ipcRenderer.invoke('wireless:state'),
+  checkMdns: () => ipcRenderer.invoke('wireless:check-mdns'),
+  startQrPairing: () => ipcRenderer.invoke('wireless:qr-start'),
+  cancelQrPairing: () => ipcRenderer.invoke('wireless:qr-cancel'),
   goWireless: (serial) => ipcRenderer.invoke('wireless:go-wireless', serial),
   pairWireless: (params) => ipcRenderer.invoke('wireless:pair', params),
   connectWireless: (address) => ipcRenderer.invoke('wireless:connect', address),
+  reconnectSavedWireless: (idOrAddr) => ipcRenderer.invoke('wireless:reconnect-saved', idOrAddr),
   disconnectWireless: (address) => ipcRenderer.invoke('wireless:disconnect', address),
   discoverMdns: () => ipcRenderer.invoke('wireless:mdns'),
   getPairedDevices: () => ipcRenderer.invoke('wireless:paired-list'),
   removePairedDevice: (address) => ipcRenderer.invoke('wireless:paired-remove', address),
   cancelAutoReconnect: () => ipcRenderer.invoke('wireless:cancel-reconnect'),
+  runWirelessDiagnostics: (opts) => ipcRenderer.invoke('wireless:diagnostics', opts),
+  copyTextToClipboard: (text) => ipcRenderer.invoke('wireless:copy-text', text),
 
   // Settings (M2-M8)
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -89,6 +96,7 @@ contextBridge.exposeInMainWorld('axiom', {
   onClipboardSynced: (cb) => subscribe('clipboard:synced', cb),
   onTransferUpdate: (cb) => subscribe('files:transfer-update', cb),
   onWirelessReconnect: (cb) => subscribe('wireless:reconnect-status', cb),
+  onWirelessState: (cb) => subscribe('wireless:state-changed', cb),
   onWindowState: (cb) => subscribe('window:state-changed', cb),
   onGutterSide: (cb) => subscribe('window:gutter-side', cb),
 });

@@ -10,6 +10,14 @@ const PRESETS = {
   high: { maxSize: 1920, maxFps: 60, bitrateMbps: 16 },
 };
 
+// Wi-Fi-tuned stream presets (lower max_size & bitrate than USB, smooth FPS).
+// Applied automatically for Wi-Fi sessions unless preset === 'custom' or wifiAutoTune is false.
+const WIFI_PRESETS = {
+  low: { maxSize: 720, maxFps: 30, bitrateMbps: 2 },
+  balanced: { maxSize: 1024, maxFps: 45, bitrateMbps: 4 },
+  high: { maxSize: 1280, maxFps: 60, bitrateMbps: 6 },
+};
+
 const DEFAULT_SHORTCUTS = {
   back: 'Mod+B',
   home: 'Mod+H',
@@ -27,6 +35,8 @@ const DEFAULT_SETTINGS = {
   maxSize: 1280,
   maxFps: 60,
   bitrateMbps: 8,
+  wifiAutoTune: true,
+  disableTcpipOnDisconnect: true,
   showStats: false,
   alwaysOnTop: false,
   screenOffOnConnect: false,
@@ -38,6 +48,30 @@ const DEFAULT_SETTINGS = {
   shortcuts: { ...DEFAULT_SHORTCUTS },
   pairedDevices: [],
 };
+
+/**
+ * Resolves effective stream parameters for a given transport ('usb' | 'wifi').
+ * Respects Custom preset and wifiAutoTune override without adding extra server args.
+ */
+function resolveStreamOptions(settings, connectionType = 'usb') {
+  const s = settings || DEFAULT_SETTINGS;
+  const isWifi = connectionType === 'wifi';
+  if (isWifi && s.wifiAutoTune !== false && s.preset !== 'custom' && WIFI_PRESETS[s.preset]) {
+    const wp = WIFI_PRESETS[s.preset];
+    return {
+      maxSize: wp.maxSize,
+      maxFps: wp.maxFps,
+      bitrateMbps: wp.bitrateMbps,
+      wifiTuned: true,
+    };
+  }
+  return {
+    maxSize: Number(s.maxSize) || 0,
+    maxFps: Number(s.maxFps) || 60,
+    bitrateMbps: Number(s.bitrateMbps) || 8,
+    wifiTuned: false,
+  };
+}
 
 class SettingsStore {
   constructor(filePath) {
@@ -99,6 +133,8 @@ class SettingsStore {
       out.maxFps = Math.max(15, Math.min(120, Math.round(Number(out.maxFps) || 60)));
       out.bitrateMbps = Math.max(1, Math.min(50, Number(out.bitrateMbps) || 8));
     }
+    out.wifiAutoTune = out.wifiAutoTune !== false;
+    out.disableTcpipOnDisconnect = out.disableTcpipOnDisconnect !== false;
     out.showStats = Boolean(out.showStats);
     out.alwaysOnTop = Boolean(out.alwaysOnTop);
     out.screenOffOnConnect = Boolean(out.screenOffOnConnect);
@@ -158,21 +194,24 @@ class SettingsStore {
   }
 
   upsertPairedDevice(device) {
-    if (!device || !device.address) return this.data.pairedDevices;
+    if (!device || (!device.address && !device.hardwareSerial)) return this.data.pairedDevices;
     const list = [...this.data.pairedDevices];
     const idx = list.findIndex(
       (d) =>
+        (device.hardwareSerial && d.hardwareSerial && d.hardwareSerial === device.hardwareSerial) ||
         (device.id && d.id === device.id) ||
-        d.address === device.address ||
+        (device.address && d.address === device.address) ||
         (device.host && d.host === device.host && d.port === device.port)
     );
     const entry = {
-      id: device.id || device.address,
-      name: device.name || device.model || device.address,
-      host: device.host,
-      port: Number(device.port) || 5555,
-      address: device.address,
-      androidVersion: device.androidVersion || null,
+      id: device.hardwareSerial || device.id || device.address,
+      hardwareSerial: device.hardwareSerial || (idx >= 0 ? list[idx].hardwareSerial : '') || '',
+      name: device.name || device.model || (idx >= 0 ? list[idx].name : '') || device.address,
+      host: device.host || (idx >= 0 ? list[idx].host : ''),
+      port: Number(device.port) || (idx >= 0 ? list[idx].port : 5555),
+      address: device.address || (idx >= 0 ? list[idx].address : ''),
+      method: device.method || (idx >= 0 ? list[idx].method : 'tls'),
+      androidVersion: device.androidVersion || (idx >= 0 ? list[idx].androidVersion : null),
       lastConnected: Date.now(),
       autoReconnect: device.autoReconnect !== undefined ? Boolean(device.autoReconnect) : true,
     };
@@ -188,7 +227,10 @@ class SettingsStore {
 
   removePairedDevice(idOrAddress) {
     this.data.pairedDevices = this.data.pairedDevices.filter(
-      (d) => d.id !== idOrAddress && d.address !== idOrAddress
+      (d) =>
+        d.id !== idOrAddress &&
+        d.address !== idOrAddress &&
+        d.hardwareSerial !== idOrAddress
     );
     this._save();
     return [...this.data.pairedDevices];
@@ -198,6 +240,8 @@ class SettingsStore {
 module.exports = {
   SettingsStore,
   PRESETS,
+  WIFI_PRESETS,
   DEFAULT_SETTINGS,
   DEFAULT_SHORTCUTS,
+  resolveStreamOptions,
 };

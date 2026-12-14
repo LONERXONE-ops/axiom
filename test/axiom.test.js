@@ -440,3 +440,271 @@ test('M1: DeviceServerSession.start() cleans up forward tunnel if server exits e
     `Expected short app_process cmdline for Samsung safety, got ${cmdline.length} chars: ${cmdline}`
   );
 });
+
+test('Part 2: QR pairing payload format, mDNS matching, and full QR state transitions', async () => {
+  const {
+    WirelessManager,
+    buildQrPairingPayload,
+    generateQrCredentials,
+    parseMdnsServices,
+    findMatchingPairingService,
+    findConnectService,
+  } = require('../src/main/wireless');
+
+  assert.equal(
+    buildQrPairingPayload('axiom-1234abcd', 'SecretPass9'),
+    'WIFI:T:ADB;S:axiom-1234abcd;P:SecretPass9;;'
+  );
+  const creds = generateQrCredentials();
+  assert.match(creds.payload, /^WIFI:T:ADB;S:axiom-[0-9a-f]{8};P:[A-Za-z0-9_-]+;;$/);
+
+  const mdnsRaw = [
+    'List of discovered mdns services',
+    'axiom-9988aabb\t_adb-tls-pairing._tcp\t192.168.1.50:37911',
+    'adb-R8YY90CR03K-xyz\t_adb-tls-connect._tcp\t192.168.1.50:42111',
+  ].join('\n');
+  const parsed = parseMdnsServices(mdnsRaw);
+  assert.equal(parsed.length, 2);
+  assert.equal(findMatchingPairingService(parsed, 'axiom-9988aabb').address, '192.168.1.50:37911');
+  assert.equal(findConnectService(parsed, { hardwareSerial: 'R8YY90CR03K' }).address, '192.168.1.50:42111');
+  assert.equal(findConnectService(parsed, { host: '192.168.1.50' }).port, 42111);
+
+  // Full QR flow with mocked adb
+  const tmpFile = path.join(os.tmpdir(), `axiom-qr-test-${Date.now()}.json`);
+  const store = new SettingsStore(tmpFile);
+  let activeServiceName = '';
+  let paired = false;
+  const mockAdb = {
+    exec: async (args) => {
+      if (args[0] === 'mdns' && args[1] === 'services') {
+        const lines = ['List of discovered mdns services'];
+        if (activeServiceName && !paired) {
+          lines.push(`${activeServiceName}\t_adb-tls-pairing._tcp\t192.168.1.50:37911`);
+        }
+        if (paired) {
+          lines.push('adb-R8YY90CR03K-xyz\t_adb-tls-connect._tcp\t192.168.1.50:42111');
+        }
+        return { stdout: lines.join('\n'), stderr: '' };
+      }
+      if (args[0] === 'pair') {
+        paired = true;
+        return { stdout: 'Successfully paired to 192.168.1.50:37911', stderr: '' };
+      }
+      if (args[0] === 'connect') {
+        return { stdout: `connected to ${args[1]}`, stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    },
+    getDeviceInfo: async () => ({
+      model: 'Samsung SM-A065F',
+      androidVersion: '16',
+      hardwareSerial: 'R8YY90CR03K',
+    }),
+  };
+
+  const wm = new WirelessManager(mockAdb, store);
+  const states = [];
+  wm.on('state-changed', (s) => states.push(s.state));
+
+  const connectedResult = await new Promise(async (resolve, reject) => {
+    const startRes = await wm.startQrPairing({
+      timeoutMs: 5000,
+      pollIntervalMs: 25,
+      onConnected: (info) => resolve(info),
+    });
+    activeServiceName = startRes.serviceName;
+    assert.ok(startRes.qrDataUrl.startsWith('data:image/png;base64,'));
+    setTimeout(() => reject(new Error('QR test timed out')), 3000);
+  });
+
+  assert.equal(connectedResult.address, '192.168.1.50:42111');
+  assert.ok(states.includes('pairing'));
+  assert.ok(states.includes('paired'));
+  assert.ok(states.includes('connecting'));
+  assert.equal(states[states.length - 1], 'connected');
+  wm.cancelQrPairing(false);
+  fs.unlinkSync(tmpFile);
+});
+
+test('Part 2: Wireless reconnect backoff schedule, mDNS port refresh, and immediate cancel', async () => {
+  const { WirelessManager, RECONNECT_BACKOFF_MS } = require('../src/main/wireless');
+
+  // Verify default backoff schedule totals 30 seconds (1s, 2s, 4s, 8s, 15s)
+  assert.deepEqual(RECONNECT_BACKOFF_MS, [1000, 2000, 4000, 8000, 15000]);
+  assert.equal(RECONNECT_BACKOFF_MS.reduce((a, b) => a + b, 0), 30000);
+
+  const tmpFile = path.join(os.tmpdir(), `axiom-reconn-test-${Date.now()}.json`);
+  const store = new SettingsStore(tmpFile);
+  store.upsertPairedDevice({
+    hardwareSerial: 'R8YY90CR03K',
+    name: 'Samsung SM-A065F',
+    host: '192.168.1.50',
+    port: 39000,
+    address: '192.168.1.50:39000',
+  });
+
+  // Test 1: Backoff retries and exhausts to failed
+  let connectTries = 0;
+  const failingAdb = {
+    exec: async (args) => {
+      if (args[0] === 'mdns') return { stdout: '', stderr: '' };
+      if (args[0] === 'connect') {
+        connectTries++;
+        throw new Error('cannot connect to 192.168.1.50:39000: timed out');
+      }
+      return { stdout: '', stderr: '' };
+    },
+    getDeviceInfo: async () => ({}),
+  };
+
+  const wmFail = new WirelessManager(failingAdb, store, { backoffSchedule: [15, 20, 25] });
+  const events = [];
+  wmFail.on('state-changed', (s) => events.push(s.state));
+
+  await new Promise((resolve) => {
+    wmFail.on('reconnect-status', (st) => {
+      if (st.status === 'failed') resolve();
+    });
+    wmFail.startAutoReconnect('192.168.1.50:39000');
+  });
+
+  assert.equal(connectTries, 3);
+  assert.equal(wmFail.state, 'failed');
+  assert.equal(events.filter((s) => s === 'reconnecting').length, 3);
+
+  // Test 2: Cancel immediately aborts pending retry and returns to idle
+  const wmCancel = new WirelessManager(failingAdb, store, { backoffSchedule: [500, 1000] });
+  wmCancel.startAutoReconnect('192.168.1.50:39000');
+  assert.equal(wmCancel.state, 'reconnecting');
+  wmCancel.stopAutoReconnect(true);
+  assert.equal(wmCancel.state, 'idle');
+
+  // Test 3: Reconnect resolves fresh randomized mDNS port for saved device
+  let connectedTarget = '';
+  const mdnsRefreshAdb = {
+    exec: async (args) => {
+      if (args[0] === 'mdns') {
+        return {
+          stdout: 'adb-R8YY90CR03K-new\t_adb-tls-connect._tcp\t192.168.1.50:44444\n',
+          stderr: '',
+        };
+      }
+      if (args[0] === 'connect') {
+        connectedTarget = args[1];
+        return { stdout: `connected to ${args[1]}`, stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    },
+    getDeviceInfo: async () => ({ model: 'Samsung SM-A065F', hardwareSerial: 'R8YY90CR03K' }),
+  };
+
+  const wmRefresh = new WirelessManager(mdnsRefreshAdb, store);
+  const res = await wmRefresh.reconnectSavedDevice('R8YY90CR03K');
+  assert.equal(connectedTarget, '192.168.1.50:44444');
+  assert.equal(res.address, '192.168.1.50:44444');
+  fs.unlinkSync(tmpFile);
+});
+
+test('Part 2: Device deduplication merges USB + Wi-Fi for the same hardware serial', () => {
+  const { dedupeDevices } = require('../src/main/adb');
+
+  const raw = [
+    {
+      serial: 'R8YY90CR03K',
+      hardwareSerial: 'R8YY90CR03K',
+      state: 'device',
+      statusCode: 'READY',
+      friendlyStatus: 'Ready',
+      model: 'Samsung SM-A065F',
+      connectionType: 'usb',
+    },
+    {
+      serial: '192.168.1.50:5555',
+      hardwareSerial: 'R8YY90CR03K',
+      state: 'device',
+      statusCode: 'READY',
+      friendlyStatus: 'Ready',
+      model: 'Samsung SM-A065F',
+      connectionType: 'wifi',
+    },
+    {
+      serial: 'OTHER999',
+      hardwareSerial: 'OTHER999',
+      state: 'device',
+      statusCode: 'READY',
+      friendlyStatus: 'Ready',
+      model: 'Pixel 8',
+      connectionType: 'usb',
+    },
+  ];
+
+  const merged = dedupeDevices(raw);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].hardwareSerial, 'R8YY90CR03K');
+  assert.equal(merged[0].connectionBadge, 'USB / Wi-Fi');
+  assert.equal(merged[0].usbSerial, 'R8YY90CR03K');
+  assert.equal(merged[0].wifiSerial, '192.168.1.50:5555');
+  assert.equal(merged[0].serial, 'R8YY90CR03K');
+
+  // When Wi-Fi is the active session, keep Wi-Fi as the primary serial while still deduped
+  const mergedWifiActive = dedupeDevices(raw, '192.168.1.50:5555');
+  assert.equal(mergedWifiActive.length, 2);
+  assert.equal(mergedWifiActive[0].serial, '192.168.1.50:5555');
+  assert.equal(mergedWifiActive[0].connectionType, 'wifi');
+  assert.equal(mergedWifiActive[0].connectionBadge, 'USB / Wi-Fi');
+});
+
+test('Part 2: Wi-Fi preset selection, subnet check, error classifier, and TCP/IP adb usb cleanup', async () => {
+  const { resolveStreamOptions, PRESETS, WIFI_PRESETS } = require('../src/main/settings');
+  const { WirelessManager, isSameSubnet, classifyWirelessError } = require('../src/main/wireless');
+
+  // Balanced on USB vs Wi-Fi
+  const usbBal = resolveStreamOptions({ preset: 'balanced', ...PRESETS.balanced, wifiAutoTune: true }, 'usb');
+  const wifiBal = resolveStreamOptions({ preset: 'balanced', ...PRESETS.balanced, wifiAutoTune: true }, 'wifi');
+  assert.equal(usbBal.maxSize, 1280);
+  assert.equal(usbBal.bitrateMbps, 8);
+  assert.equal(wifiBal.maxSize, WIFI_PRESETS.balanced.maxSize);
+  assert.equal(wifiBal.bitrateMbps, WIFI_PRESETS.balanced.bitrateMbps);
+  assert.ok(wifiBal.maxSize < usbBal.maxSize);
+  assert.ok(wifiBal.bitrateMbps < usbBal.bitrateMbps);
+  assert.equal(wifiBal.wifiTuned, true);
+
+  // Custom preset is NOT overridden on Wi-Fi
+  const wifiCustom = resolveStreamOptions({ preset: 'custom', maxSize: 1600, maxFps: 50, bitrateMbps: 10, wifiAutoTune: true }, 'wifi');
+  assert.equal(wifiCustom.maxSize, 1600);
+  assert.equal(wifiCustom.bitrateMbps, 10);
+  assert.equal(wifiCustom.wifiTuned, false);
+
+  // wifiAutoTune: false uses USB preset values on Wi-Fi
+  const wifiNoTune = resolveStreamOptions({ preset: 'high', ...PRESETS.high, wifiAutoTune: false }, 'wifi');
+  assert.equal(wifiNoTune.maxSize, 1920);
+  assert.equal(wifiNoTune.bitrateMbps, 16);
+
+  // Subnet check & friendly error messages
+  assert.equal(isSameSubnet('192.168.1.10', '192.168.1.88', '255.255.255.0'), true);
+  assert.equal(isSameSubnet('192.168.1.10', '192.168.2.88', '255.255.255.0'), false);
+  assert.equal(classifyWirelessError('wrong password', 'pair').code, 'WRONG_PAIRING_CODE');
+  assert.equal(classifyWirelessError('Connection refused (10061)', 'connect').code, 'WIRELESS_DEBUGGING_OFF');
+  assert.match(classifyWirelessError('cannot connect: timed out (10060)', 'connect').message, /Windows Firewall/i);
+
+  // Security: cleanupTcpipOnDisconnect runs `adb usb` when enabled
+  const tmpFile = path.join(os.tmpdir(), `axiom-tcpip-test-${Date.now()}.json`);
+  const store = new SettingsStore(tmpFile);
+  let ranUsbArgs = null;
+  const mockAdb = {
+    exec: async (args) => {
+      if (args.includes('usb')) ranUsbArgs = args;
+      if (args[0] === 'connect') return { stdout: `connected to ${args[1]}`, stderr: '' };
+      return { stdout: '', stderr: '' };
+    },
+    shell: async () => '192.168.1.0/24 dev wlan0 src 192.168.1.77',
+    getDeviceInfo: async () => ({ model: 'Test Phone', hardwareSerial: 'SER123' }),
+  };
+
+  const wm = new WirelessManager(mockAdb, store);
+  await wm.enableTcpipAndConnect('SER123', 'Test Phone', 5555);
+  const cleanup = await wm.cleanupTcpipOnDisconnect('192.168.1.77:5555');
+  assert.equal(cleanup.ran, true);
+  assert.deepEqual(ranUsbArgs, ['-s', '192.168.1.77:5555', 'usb']);
+  fs.unlinkSync(tmpFile);
+});

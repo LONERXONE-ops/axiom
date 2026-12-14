@@ -94,10 +94,14 @@
       this._pendingPackets = [];
       this._destroyed = false;
 
-      // Metrics
+      // Metrics & connection quality (jitter + decode queue drops)
       this._frameTimestamps = [];
       this._pendingRecvTimes = new Map();
       this._latencyMs = 0;
+      this._lastPacketArrivalMs = 0;
+      this._lastInterArrivalMs = 0;
+      this._jitterMs = 0;
+      this._dropTimestamps = [];
       this._statsTimer = setInterval(() => this._emitStats(), 500);
     }
 
@@ -165,13 +169,28 @@
     _decodeMediaPacket(packet, data) {
       const isKey = Boolean(packet.isKeyFrame);
 
+      // Measure packet arrival jitter (RFC 3550-style smoothed inter-arrival variance)
+      const arrivalNow = performance.now();
+      if (this._lastPacketArrivalMs > 0) {
+        const gap = arrivalNow - this._lastPacketArrivalMs;
+        // Ignore idle gaps > 250ms when screen is static
+        if (gap < 250 && this._lastInterArrivalMs > 0) {
+          const diff = Math.abs(gap - this._lastInterArrivalMs);
+          this._jitterMs = this._jitterMs + (diff - this._jitterMs) / 8;
+        }
+        this._lastInterArrivalMs = gap < 250 ? gap : 0;
+      }
+      this._lastPacketArrivalMs = arrivalNow;
+
       if (this.waitingForKeyFrame) {
         if (!isKey) return;
         this.waitingForKeyFrame = false;
       }
 
-      // Backpressure guard: drop non-keyframes if decoder queue gets backed up
+      // Backpressure guard: drop non-keyframes & jump cleanly to next keyframe to avoid corruption
       if (!isKey && this.decoder.decodeQueueSize > 6) {
+        this.waitingForKeyFrame = true;
+        this._dropTimestamps.push(arrivalNow);
         return;
       }
 
@@ -343,9 +362,24 @@
       while (this._frameTimestamps.length && this._frameTimestamps[0] < cutoff) {
         this._frameTimestamps.shift();
       }
+      const dropCutoff = now - 5000;
+      while (this._dropTimestamps.length && this._dropTimestamps[0] < dropCutoff) {
+        this._dropTimestamps.shift();
+      }
+      const recentDrops = this._dropTimestamps.length;
+      const jitterMs = Math.round(this._jitterMs);
+      let quality = 'good';
+      if (recentDrops > 2 || jitterMs >= 65) {
+        quality = 'poor';
+      } else if (recentDrops > 0 || jitterMs >= 28) {
+        quality = 'fair';
+      }
       this.onStats({
         fps: this._frameTimestamps.length,
         latencyMs: Math.round(this._latencyMs),
+        jitterMs,
+        droppedFrames: recentDrops,
+        quality,
         width: this.videoWidth,
         height: this.videoHeight,
         codec: this.codecString || '',
@@ -373,6 +407,10 @@
       this._frameTimestamps = [];
       this._pendingRecvTimes.clear();
       this._latencyMs = 0;
+      this._lastPacketArrivalMs = 0;
+      this._lastInterArrivalMs = 0;
+      this._jitterMs = 0;
+      this._dropTimestamps = [];
       if (this.ctx && this.canvas.width && this.canvas.height) {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
       }

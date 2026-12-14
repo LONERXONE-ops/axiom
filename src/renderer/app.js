@@ -38,6 +38,7 @@
     hudRes: document.getElementById('hud-res'),
     screenOffBanner: document.getElementById('screen-off-banner'),
     btnWakeScreen: document.getElementById('btn-wake-screen'),
+    wifiQualityHint: document.getElementById('wifi-quality-hint'),
     reconnectBanner: document.getElementById('reconnect-banner'),
     reconnectTitle: document.getElementById('reconnect-title'),
     reconnectText: document.getElementById('reconnect-text'),
@@ -79,9 +80,17 @@
     lastAdbError: null,
     streamWidth: 0,
     streamHeight: 0,
-    wirelessTab: 'usb',
+    wifiQuality: 'good',
+    wirelessTab: 'qr',
+    wirelessState: { state: 'idle', message: 'Ready for Wi-Fi connection' },
+    mdnsStatus: { available: true, message: '' },
+    qrDataUrl: '',
+    qrServiceName: '',
     mdnsServices: [],
     pairedDevices: [],
+    diagnostics: null,
+    diagRunning: false,
+    reconnecting: false,
   };
 
   const GUTTER_COLLAPSED_W = 80;   // Hovering logo + gap + breathing room
@@ -321,7 +330,17 @@
         fitCanvasToStage();
       }
     },
-    onStats: ({ fps, latencyMs, width, height }) => {
+    onStats: ({ fps, latencyMs, quality, width, height }) => {
+      if (state.session.connected) {
+        if (state.session.connectionType === 'wifi' && quality) {
+          state.wifiQuality = quality;
+          const qLabel = quality === 'poor' ? 'Poor' : quality === 'fair' ? 'Fair' : 'Good';
+          el.phoneConnText.textContent = `WI-FI · ${qLabel}`;
+          el.wifiQualityHint.hidden = quality !== 'poor';
+        } else {
+          el.wifiQualityHint.hidden = true;
+        }
+      }
       if (state.settings && state.settings.showStats && state.session.connected) {
         el.hudFps.textContent = `${fps} fps`;
         el.hudLatency.textContent = `${latencyMs} ms`;
@@ -443,7 +462,7 @@
       for (const dev of state.devices) {
         const opt = document.createElement('option');
         opt.value = dev.serial;
-        const tag = dev.connectionType === 'wifi' ? 'Wi-Fi' : 'USB';
+        const tag = dev.connectionBadge || (dev.connectionType === 'wifi' ? 'Wi-Fi' : 'USB');
         const suffix = dev.state === 'device' ? tag : dev.friendlyStatus;
         opt.textContent = `${dev.model} (${suffix})`;
         el.deviceSelect.appendChild(opt);
@@ -512,12 +531,16 @@
     el.bubWireless.classList.toggle('is-active', wifiActive);
     el.bubWireless.setAttribute('aria-pressed', String(wifiActive));
 
-    // Stage visibility
-    el.canvasFrame.hidden = !s.connected;
-    el.emptyState.hidden = s.connected;
+    // Stage visibility (keep phone layout intact during Wi-Fi auto-reconnect!)
+    const showMirrorStage = s.connected || state.reconnecting;
+    el.canvasFrame.hidden = !showMirrorStage;
+    el.emptyState.hidden = showMirrorStage;
     el.statsHud.hidden = !(s.connected && state.settings && state.settings.showStats);
+    if (!s.connected || s.connectionType !== 'wifi') {
+      el.wifiQualityHint.hidden = true;
+    }
 
-    if (!s.connected) {
+    if (!showMirrorStage) {
       renderEmptyState();
     } else {
       fitCanvasToStage();
@@ -592,7 +615,8 @@
       meta.className = 'device-card-meta tabular';
       const dims = dev.screenSize ? ` · ${dev.screenSize.width}×${dev.screenSize.height}` : '';
       const ver = dev.androidVersion ? ` · Android ${dev.androidVersion}` : '';
-      meta.textContent = `${dev.connectionType === 'wifi' ? 'Wi-Fi' : 'USB'} · ${dev.friendlyStatus}${ver}${dims}`;
+      const badge = dev.connectionBadge || (dev.connectionType === 'wifi' ? 'Wi-Fi' : 'USB');
+      meta.textContent = `${badge} · ${dev.friendlyStatus}${ver}${dims}`;
 
       info.append(name, meta);
       row.appendChild(info);
@@ -634,210 +658,392 @@
   }
 
   // =========================================================================
-  // Wireless Modal (Part 2 replaces this with the full 4-method panel)
+  // Part 2: Complete 4-Method Wireless Panel (QR / Code / USB / Manual + Saved + Diagnostics)
   // =========================================================================
+  function formatRelativeTime(ts) {
+    if (!ts) return 'Never';
+    const sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (sec < 60) return 'Just now';
+    if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+    if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+    return `${Math.floor(sec / 86400)}d ago`;
+  }
+
   async function openWirelessModal(defaultTab) {
     setClickThrough(false);
     setBubblesOpen(false);
-    state.wirelessTab =
-      defaultTab ||
-      (state.session.connected && state.session.connectionType === 'usb' ? 'usb' : 'pair');
-    const pairedRes = await window.axiom.getPairedDevices();
+    const [mdnsStatus, pairedRes, wsState] = await Promise.all([
+      window.axiom.checkMdns(),
+      window.axiom.getPairedDevices(),
+      window.axiom.getWirelessState(),
+    ]);
+    state.mdnsStatus = mdnsStatus || { available: false, message: '' };
     state.pairedDevices = (pairedRes && pairedRes.devices) || [];
-    renderWirelessModal();
+    state.wirelessState = wsState || { state: 'idle', message: '' };
+    state.diagnostics = null;
+
+    if (defaultTab) {
+      state.wirelessTab = defaultTab;
+    } else if (state.session.connected && state.session.connectionType === 'usb') {
+      state.wirelessTab = 'usb';
+    } else if (state.mdnsStatus.available) {
+      state.wirelessTab = 'qr';
+    } else {
+      state.wirelessTab = 'code';
+    }
+
     el.wirelessModal.hidden = false;
     el.wirelessModal.setAttribute('aria-hidden', 'false');
-    refreshMdns();
+    renderWirelessModal();
+
+    if (state.mdnsStatus.available) {
+      refreshMdns();
+      if (state.wirelessTab === 'qr') {
+        startQrFlow();
+      }
+    }
   }
 
   function closeWirelessModal() {
+    window.axiom.cancelQrPairing();
+    state.qrDataUrl = '';
     el.wirelessModal.hidden = true;
     el.wirelessModal.setAttribute('aria-hidden', 'true');
   }
 
+  async function startQrFlow() {
+    if (!state.mdnsStatus.available) return;
+    state.qrDataUrl = '';
+    renderWirelessModal();
+    const res = await window.axiom.startQrPairing();
+    if (res && res.ok) {
+      state.qrDataUrl = res.qrDataUrl;
+      state.qrServiceName = res.serviceName;
+    } else if (res && res.error) {
+      showToast(res.error, 'error');
+    }
+    if (!el.wirelessModal.hidden) renderWirelessModal();
+  }
+
   async function refreshMdns() {
+    if (!state.mdnsStatus.available) return;
     const res = await window.axiom.discoverMdns();
     state.mdnsServices = (res && res.services) || [];
     if (!el.wirelessModal.hidden) renderWirelessModal();
   }
 
   function renderWirelessModal() {
-    const usbDevice =
+    const usbDeviceObj = state.devices.find(
+      (d) => d.state === 'device' && (d.usbSerial || d.connectionType === 'usb')
+    );
+    const usbSerial =
       (state.session.connected && state.session.connectionType === 'usb' && state.session.serial) ||
-      (state.devices.find((d) => d.state === 'device' && d.connectionType === 'usb') || {}).serial ||
+      (usbDeviceObj && (usbDeviceObj.usbSerial || usbDeviceObj.serial)) ||
       null;
 
-    const pairingServices = state.mdnsServices.filter((s) => s.kind === 'pairing');
+    const ws = state.wirelessState || { state: 'idle', message: '' };
+    const mdnsOk = Boolean(state.mdnsStatus && state.mdnsStatus.available);
     const connectServices = state.mdnsServices.filter((s) => s.kind === 'connect' || s.kind === 'tcpip');
+    const pairingServices = state.mdnsServices.filter((s) => s.kind === 'pairing');
+
+    const tabs = [
+      ...(mdnsOk ? [{ id: 'qr', label: 'QR' }] : []),
+      { id: 'code', label: 'Code' },
+      { id: 'usb', label: 'Via USB' },
+      { id: 'manual', label: 'Manual' },
+      { id: 'check', label: 'Check' },
+    ];
+
+    if (!mdnsOk && state.wirelessTab === 'qr') {
+      state.wirelessTab = 'code';
+    }
 
     el.wirelessModal.innerHTML = `
       <div class="modal-backdrop" data-action="close-wireless"></div>
       <div class="modal-card modal-card-md" role="dialog" aria-modal="true" aria-labelledby="wireless-title">
         <div class="modal-header">
           <div>
-            <h2 id="wireless-title" class="modal-title">Wireless Connection</h2>
-            <p class="modal-subtitle">Switch USB to Wi-Fi or pair via Android 11+ Wireless Debugging.</p>
+            <h2 id="wireless-title" class="modal-title">Wireless</h2>
+            <p class="modal-subtitle">Android 11+ QR/Code or Android 10 & below via USB.</p>
           </div>
-          <button type="button" class="icon-btn" data-action="close-wireless" aria-label="Close wireless dialog">
+          <button type="button" class="icon-btn" data-action="close-wireless" aria-label="Close wireless panel">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 5l10 10M15 5 5 15"/></svg>
           </button>
         </div>
 
         <div class="modal-body">
-          <div class="wireless-tabs">
-            <button type="button" class="btn btn-xs ${state.wirelessTab === 'usb' ? 'btn-primary' : 'btn-secondary'}" data-wtab="usb">Go Wireless</button>
-            <button type="button" class="btn btn-xs ${state.wirelessTab === 'pair' ? 'btn-primary' : 'btn-secondary'}" data-wtab="pair">Android 11+ Pair</button>
-            <button type="button" class="btn btn-xs ${state.wirelessTab === 'saved' ? 'btn-primary' : 'btn-secondary'}" data-wtab="saved">Paired (${state.pairedDevices.length})</button>
+          <!-- Explicit Wireless State Machine Banner -->
+          <div class="wireless-state-bar is-${ws.state || 'idle'}">
+            <span class="state-badge">${ws.state || 'idle'}</span>
+            <span>${ws.message || 'Ready for Wi-Fi connection'}</span>
           </div>
+
+          ${
+            !mdnsOk
+              ? `<div class="test-banner is-warn" style="margin-bottom:10px;">${state.mdnsStatus.message || 'mDNS unavailable — Code, USB, and Manual modes remain available.'}</div>`
+              : ''
+          }
+
+          <div class="wireless-tabs">
+            ${tabs
+              .map(
+                (t) => `<button type="button" class="btn btn-xs ${
+                  state.wirelessTab === t.id ? 'btn-primary' : 'btn-secondary'
+                }" data-wtab="${t.id}">${t.label}</button>`
+              )
+              .join('')}
+          </div>
+
+          ${
+            state.wirelessTab === 'qr' && mdnsOk
+              ? `<div class="wireless-card">
+                  <h3>QR Pairing (Android 11+)</h3>
+                  <div class="qr-frame">
+                    ${
+                      state.qrDataUrl
+                        ? `<img class="qr-img" src="${state.qrDataUrl}" alt="Android Wireless Debugging QR code" />`
+                        : `<span class="spinner" aria-hidden="true"></span><span class="field-hint">Generating QR code…</span>`
+                    }
+                    <ol class="qr-steps">
+                      <li>On phone: <strong>Developer options → Wireless debugging</strong></li>
+                      <li>Tap <strong>Pair device with QR code</strong> and scan above</li>
+                      <li>AXIOM pairs and connects automatically</li>
+                    </ol>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button type="button" id="btn-qr-regen" class="btn btn-secondary btn-xs" style="flex:1;">New QR</button>
+                    <button type="button" id="btn-qr-cancel" class="btn btn-ghost btn-xs">Cancel</button>
+                  </div>
+                </div>`
+              : ''
+          }
+
+          ${
+            state.wirelessTab === 'code'
+              ? `<div class="wireless-card">
+                  <h3>Pair with 6-digit code (Android 11+)</h3>
+                  <p>Tap <strong>Pair device with pairing code</strong> in Wireless debugging.</p>
+                  ${
+                    mdnsOk && pairingServices.length > 0
+                      ? `<div class="mdns-list" style="margin-bottom:8px;">
+                          ${pairingServices
+                            .map(
+                              (svc) => `<div class="mdns-row">
+                                <div class="mdns-meta"><div class="mdns-title">Detected pairing</div><div class="mdns-sub">${svc.address}</div></div>
+                                <button type="button" class="btn btn-secondary btn-xs" data-fill-pair="${svc.address}">Fill</button>
+                              </div>`
+                            )
+                            .join('')}
+                        </div>`
+                      : ''
+                  }
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label class="field-label" for="pair-endpoint">IP:Port</label>
+                      <input id="pair-endpoint" class="input tabular" type="text" placeholder="192.168.1.42:37123" />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="pair-code">6-digit code</label>
+                      <input id="pair-code" class="input tabular" type="text" maxlength="6" placeholder="482910" />
+                    </div>
+                  </div>
+                  <button type="button" id="btn-do-pair" class="btn btn-primary btn-block">Pair &amp; Connect</button>
+                </div>`
+              : ''
+          }
 
           ${
             state.wirelessTab === 'usb'
               ? `<div class="wireless-card">
-                  <h3>USB → Wi-Fi</h3>
-                  <p>Enables TCP/IP on port 5555, reads your phone's Wi-Fi IP, and switches wirelessly.</p>
-                  <button type="button" id="btn-do-go-wireless" class="btn btn-primary btn-block" ${usbDevice ? '' : 'disabled'}>
-                    ${usbDevice ? 'Enable Wi-Fi & Connect' : 'Connect a phone via USB first'}
+                  <h3>Switch via USB (Android 10 &amp; below, or any USB phone)</h3>
+                  <p>Reads your phone's Wi-Fi IP, enables TCP/IP port 5555, connects, and switches the mirror session to Wi-Fi so you can unplug.</p>
+                  <button type="button" id="btn-do-go-wireless" class="btn btn-primary btn-block" ${usbSerial ? '' : 'disabled'}>
+                    ${usbSerial ? 'Switch USB Phone to Wi-Fi' : 'Plug in a phone via USB first'}
                   </button>
                 </div>`
               : ''
           }
 
           ${
-            state.wirelessTab === 'pair'
+            state.wirelessTab === 'manual'
               ? `<div class="wireless-card">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                    <h3 style="margin:0;">mDNS Auto-Discovery</h3>
-                    <button type="button" id="btn-mdns-refresh" class="btn btn-secondary btn-xs">Scan</button>
-                  </div>
-                  <div class="mdns-list">
-                    ${
-                      pairingServices.length === 0 && connectServices.length === 0
-                        ? `<div class="mdns-sub">No Wireless Debugging services found yet.</div>`
-                        : [
-                            ...pairingServices.map(
-                              (svc) => `<div class="mdns-row"><div class="mdns-meta"><div class="mdns-title">Pairing</div><div class="mdns-sub">${svc.address}</div></div><button type="button" class="btn btn-secondary btn-xs" data-fill-pair="${svc.host}|${svc.port}">Use</button></div>`
-                            ),
-                            ...connectServices.map(
-                              (svc) => `<div class="mdns-row"><div class="mdns-meta"><div class="mdns-title">Connect</div><div class="mdns-sub">${svc.address}</div></div><button type="button" class="btn btn-primary btn-xs" data-direct-connect="${svc.address}">Connect</button></div>`
-                            ),
-                          ].join('')
-                    }
-                  </div>
-                </div>
-                <div class="wireless-card">
-                  <h3>Pair with code</h3>
-                  <div class="form-grid-3">
-                    <div class="field"><label class="field-label" for="pair-host">IP address</label><input id="pair-host" class="input tabular" type="text" placeholder="192.168.1.42" /></div>
-                    <div class="field"><label class="field-label" for="pair-port">Port</label><input id="pair-port" class="input tabular" type="number" placeholder="37123" /></div>
-                    <div class="field"><label class="field-label" for="pair-code">6-digit code</label><input id="pair-code" class="input tabular" type="text" maxlength="6" placeholder="482910" /></div>
-                  </div>
-                  <button type="button" id="btn-do-pair" class="btn btn-secondary btn-block">Pair device</button>
-                </div>
-                <div class="wireless-card">
-                  <h3>Connect over Wi-Fi</h3>
+                  <h3>Manual IP:Port Connect</h3>
+                  <p>Enter the IP address and port shown on the Wireless debugging screen (or port 5555 for TCP/IP).</p>
                   <div class="form-grid-2">
-                    <div class="field"><label class="field-label" for="conn-address">IP:Port</label><input id="conn-address" class="input tabular" type="text" placeholder="192.168.1.42:41289" /></div>
-                    <div class="field" style="justify-content:flex-end;"><button type="button" id="btn-do-wifi-connect" class="btn btn-primary">Connect</button></div>
+                    <div class="field">
+                      <label class="field-label" for="conn-address">IP:Port</label>
+                      <input id="conn-address" class="input tabular" type="text" placeholder="192.168.1.42:41289" />
+                    </div>
+                    <div class="field" style="justify-content:flex-end;">
+                      <button type="button" id="btn-do-wifi-connect" class="btn btn-primary">Connect</button>
+                    </div>
                   </div>
+                  ${
+                    mdnsOk && connectServices.length > 0
+                      ? `<div class="mdns-list">
+                          ${connectServices
+                            .map(
+                              (svc) => `<div class="mdns-row">
+                                <div class="mdns-meta"><div class="mdns-title">Discovered</div><div class="mdns-sub">${svc.address}</div></div>
+                                <button type="button" class="btn btn-primary btn-xs" data-direct-connect="${svc.address}">Connect</button>
+                              </div>`
+                            )
+                            .join('')}
+                        </div>`
+                      : ''
+                  }
                 </div>`
               : ''
           }
 
           ${
-            state.wirelessTab === 'saved'
+            state.wirelessTab === 'check'
               ? `<div class="wireless-card">
-                  <h3>Remembered devices</h3>
-                  <div class="paired-list">
-                    ${
-                      state.pairedDevices.length === 0
-                        ? `<div class="paired-sub">No paired devices saved yet.</div>`
-                        : state.pairedDevices
-                            .map(
-                              (d) => `<div class="paired-row"><div class="paired-meta"><div class="paired-title">${d.name}</div><div class="paired-sub">${d.address}</div></div><div style="display:flex;gap:6px;"><button type="button" class="btn btn-primary btn-xs" data-direct-connect="${d.address}">Connect</button><button type="button" class="btn btn-ghost btn-xs" data-forget-paired="${d.address}">Forget</button></div></div>`
-                            )
-                            .join('')
-                    }
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <h3 style="margin:0;">Wireless Diagnostics</h3>
+                    <button type="button" id="btn-run-diag" class="btn btn-primary btn-xs" ${state.diagRunning ? 'disabled' : ''}>
+                      ${state.diagRunning ? 'Checking…' : 'Wireless check'}
+                    </button>
                   </div>
+                  <p>Checks ADB mDNS, shared PC/phone subnet, and target TCP port reachability.</p>
+                  ${
+                    state.diagnostics
+                      ? `<div class="diag-list">
+                          ${state.diagnostics.checks
+                            .map(
+                              (c) => `<div class="diag-row ${c.ok ? '' : 'is-fail'}">
+                                <div class="diag-head"><span>${c.label}</span><span>${c.ok ? 'PASS' : 'FAIL'}</span></div>
+                                <div class="diag-detail">${c.detail}</div>
+                              </div>`
+                            )
+                            .join('')}
+                        </div>
+                        <button type="button" id="btn-copy-diag" class="btn btn-secondary btn-xs btn-block">Copy diagnostics</button>`
+                      : `<div class="field-hint">Click "Wireless check" to inspect your network.</div>`
+                  }
                 </div>`
               : ''
           }
 
-          <div id="wireless-feedback" class="test-banner" hidden></div>
+          <!-- Saved Devices (always accessible below tabs) -->
+          <div class="wireless-card">
+            <h3>Saved Devices (${state.pairedDevices.length})</h3>
+            <div class="paired-list">
+              ${
+                state.pairedDevices.length === 0
+                  ? `<div class="paired-sub">No saved Wi-Fi devices yet.</div>`
+                  : state.pairedDevices
+                      .map((d) => {
+                        const isOnline = state.devices.some(
+                          (dev) =>
+                            dev.state === 'device' &&
+                            (dev.wifiSerial === d.address ||
+                              dev.serial === d.address ||
+                              (d.hardwareSerial && dev.hardwareSerial === d.hardwareSerial))
+                        );
+                        return `<div class="paired-row">
+                          <div class="paired-meta">
+                            <div class="paired-title"><span class="paired-dot ${isOnline ? 'is-online' : ''}" aria-hidden="true"></span>${d.name}</div>
+                            <div class="paired-sub">${d.address} · ${formatRelativeTime(d.lastConnected)}</div>
+                          </div>
+                          <div style="display:flex;gap:5px;">
+                            <button type="button" class="btn btn-primary btn-xs" data-reconnect-saved="${d.id || d.address}">Reconnect</button>
+                            <button type="button" class="btn btn-ghost btn-xs" data-forget-paired="${d.id || d.address}">Forget</button>
+                          </div>
+                        </div>`;
+                      })
+                      .join('')
+              }
+            </div>
+          </div>
+
+          <p class="security-note">Security: Avoid enabling wireless debugging on public or untrusted Wi-Fi networks.</p>
         </div>
+
         <div class="modal-footer">
-          <span class="field-hint">Same Wi-Fi network required.</span>
+          <span class="field-hint">Phone &amp; PC must share Wi-Fi.</span>
           <button type="button" class="btn btn-secondary btn-sm" data-action="close-wireless">Close</button>
         </div>
       </div>
     `;
-
-    const feedback = el.wirelessModal.querySelector('#wireless-feedback');
-    const setFeedback = (kind, msg) => {
-      feedback.hidden = false;
-      feedback.className = `test-banner is-${kind}`;
-      feedback.textContent = msg;
-    };
 
     el.wirelessModal.querySelectorAll('[data-action="close-wireless"]').forEach((b) =>
       b.addEventListener('click', closeWirelessModal)
     );
     el.wirelessModal.querySelectorAll('[data-wtab]').forEach((b) =>
       b.addEventListener('click', () => {
-        state.wirelessTab = b.dataset.wtab;
+        const nextTab = b.dataset.wtab;
+        if (state.wirelessTab === 'qr' && nextTab !== 'qr') {
+          window.axiom.cancelQrPairing();
+        }
+        state.wirelessTab = nextTab;
         renderWirelessModal();
+        if (nextTab === 'qr' && mdnsOk) startQrFlow();
+        if (nextTab === 'check' && !state.diagnostics) runDiagNow(usbSerial);
       })
     );
 
-    const goBtn = el.wirelessModal.querySelector('#btn-do-go-wireless');
-    if (goBtn) {
-      goBtn.addEventListener('click', async () => {
-        goBtn.disabled = true;
-        const res = await window.axiom.goWireless(usbDevice);
-        if (res.ok) {
-          await refreshDevices();
-          state.selectedSerial = res.address;
-          closeWirelessModal();
-          await connectDevice(res.address);
-          showToast(`Switched to Wi-Fi (${res.address}).`, 'success');
-        } else {
-          setFeedback('error', res.error || 'Could not enable wireless mode.');
-          goBtn.disabled = false;
-        }
+    const qrRegen = el.wirelessModal.querySelector('#btn-qr-regen');
+    if (qrRegen) qrRegen.addEventListener('click', () => startQrFlow());
+    const qrCancel = el.wirelessModal.querySelector('#btn-qr-cancel');
+    if (qrCancel) {
+      qrCancel.addEventListener('click', () => {
+        window.axiom.cancelQrPairing();
+        state.qrDataUrl = '';
+        renderWirelessModal();
       });
     }
 
-    const mdnsBtn = el.wirelessModal.querySelector('#btn-mdns-refresh');
-    if (mdnsBtn) mdnsBtn.addEventListener('click', () => refreshMdns());
-
     el.wirelessModal.querySelectorAll('[data-fill-pair]').forEach((btn) =>
       btn.addEventListener('click', () => {
-        const [host, port] = btn.dataset.fillPair.split('|');
-        const hostEl = el.wirelessModal.querySelector('#pair-host');
-        const portEl = el.wirelessModal.querySelector('#pair-port');
-        if (hostEl) hostEl.value = host;
-        if (portEl) portEl.value = port;
+        const ep = el.wirelessModal.querySelector('#pair-endpoint');
+        const code = el.wirelessModal.querySelector('#pair-code');
+        if (ep) ep.value = btn.dataset.fillPair;
+        if (code) code.focus();
       })
     );
 
     const pairBtn = el.wirelessModal.querySelector('#btn-do-pair');
     if (pairBtn) {
       pairBtn.addEventListener('click', async () => {
-        const host = el.wirelessModal.querySelector('#pair-host').value.trim();
-        const port = el.wirelessModal.querySelector('#pair-port').value.trim();
+        const endpoint = el.wirelessModal.querySelector('#pair-endpoint').value.trim();
         const pairingCode = el.wirelessModal.querySelector('#pair-code').value.trim();
         pairBtn.disabled = true;
-        const res = await window.axiom.pairWireless({ host, port, pairingCode });
+        const res = await window.axiom.pairWireless({ address: endpoint, pairingCode });
         pairBtn.disabled = false;
-        if (res.ok) {
-          setFeedback('ok', res.message);
-          refreshMdns();
+        if (res.ok && res.autoConnected) {
+          await refreshDevices();
+          closeWirelessModal();
+          showToast(`Paired & connected over Wi-Fi (${res.address})`, 'success');
+        } else if (res.ok) {
+          showToast(res.message || 'Paired! Enter connect IP:port in Manual.', 'success');
+          state.wirelessTab = 'manual';
+          renderWirelessModal();
         } else {
-          setFeedback('error', res.error || 'Pairing failed.');
+          showToast(res.error || 'Pairing failed.', 'error');
         }
       });
     }
 
-    const doWifiConnect = async (address) => {
+    const goBtn = el.wirelessModal.querySelector('#btn-do-go-wireless');
+    if (goBtn) {
+      goBtn.addEventListener('click', async () => {
+        goBtn.disabled = true;
+        goBtn.textContent = 'Switching to Wi-Fi…';
+        const res = await window.axiom.goWireless(usbSerial);
+        if (res.ok) {
+          await refreshDevices();
+          closeWirelessModal();
+          showToast(`Switched to Wi-Fi (${res.address}) — you can unplug USB now.`, 'success');
+        } else {
+          showToast(res.error || 'Could not switch to Wi-Fi.', 'error');
+          goBtn.disabled = false;
+          goBtn.textContent = 'Switch USB Phone to Wi-Fi';
+        }
+      });
+    }
+
+    const doManualConnect = async (address) => {
       const res = await window.axiom.connectWireless(address);
       if (res.ok) {
         await refreshDevices();
@@ -846,7 +1052,7 @@
         await connectDevice(res.address);
         showToast(`Connected over Wi-Fi (${res.address})`, 'success');
       } else {
-        setFeedback('error', res.error || 'Could not connect.');
+        showToast(res.error || 'Could not connect.', 'error');
       }
     };
 
@@ -855,7 +1061,7 @@
       connectBtn.addEventListener('click', async () => {
         const addr = el.wirelessModal.querySelector('#conn-address').value.trim();
         connectBtn.disabled = true;
-        await doWifiConnect(addr);
+        await doManualConnect(addr);
         connectBtn.disabled = false;
       });
     }
@@ -863,8 +1069,23 @@
     el.wirelessModal.querySelectorAll('[data-direct-connect]').forEach((btn) =>
       btn.addEventListener('click', async () => {
         btn.disabled = true;
-        await doWifiConnect(btn.dataset.directConnect);
+        await doManualConnect(btn.dataset.directConnect);
         btn.disabled = false;
+      })
+    );
+
+    el.wirelessModal.querySelectorAll('[data-reconnect-saved]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const res = await window.axiom.reconnectSavedWireless(btn.dataset.reconnectSaved);
+        btn.disabled = false;
+        if (res.ok) {
+          await refreshDevices();
+          closeWirelessModal();
+          showToast(`Reconnected over Wi-Fi (${res.address})`, 'success');
+        } else {
+          showToast(res.error || 'Could not reconnect.', 'error');
+        }
       })
     );
 
@@ -875,6 +1096,32 @@
         renderWirelessModal();
       })
     );
+
+    const runDiagBtn = el.wirelessModal.querySelector('#btn-run-diag');
+    if (runDiagBtn) runDiagBtn.addEventListener('click', () => runDiagNow(usbSerial));
+
+    const copyDiagBtn = el.wirelessModal.querySelector('#btn-copy-diag');
+    if (copyDiagBtn && state.diagnostics) {
+      copyDiagBtn.addEventListener('click', async () => {
+        await window.axiom.copyTextToClipboard(state.diagnostics.reportText);
+        showToast('Diagnostics copied to clipboard', 'success');
+      });
+    }
+  }
+
+  async function runDiagNow(usbSerial) {
+    state.diagRunning = true;
+    renderWirelessModal();
+    const res = await window.axiom.runWirelessDiagnostics({
+      targetAddress:
+        (state.session.connectionType === 'wifi' && state.session.serial) ||
+        (state.pairedDevices[0] && state.pairedDevices[0].address) ||
+        '',
+      usbSerial: usbSerial || '',
+    });
+    state.diagRunning = false;
+    state.diagnostics = res && res.ok ? res : null;
+    if (!el.wirelessModal.hidden) renderWirelessModal();
   }
 
   // =========================================================================
@@ -1031,12 +1278,15 @@
   });
   el.btnConnect.addEventListener('click', () => connectDevice(state.selectedSerial));
   el.btnWakeScreen.addEventListener('click', () => window.axiom.setDisplayPower(true));
-  el.btnCancelReconnect.addEventListener('click', () => {
-    window.axiom.cancelAutoReconnect();
+  el.btnCancelReconnect.addEventListener('click', async () => {
+    state.reconnecting = false;
     el.reconnectBanner.hidden = true;
+    await window.axiom.cancelAutoReconnect();
+    await window.axiom.disconnect();
+    updateUI();
   });
   el.btnEmptyRefresh.addEventListener('click', () => refreshDevices());
-  el.btnEmptyWireless.addEventListener('click', () => openWirelessModal('pair'));
+  el.btnEmptyWireless.addEventListener('click', () => openWirelessModal());
   el.btnEmptyGuide.addEventListener('click', () => onboarding.open());
   el.btnEmptyRestartAdb.addEventListener('click', async () => {
     el.btnEmptyRestartAdb.disabled = true;
@@ -1102,15 +1352,31 @@
 
   window.axiom.onWirelessReconnect((status) => {
     if (status.status === 'reconnecting') {
+      state.reconnecting = true;
       el.reconnectBanner.hidden = false;
       el.reconnectTitle.textContent = 'Reconnecting…';
       el.reconnectText.textContent = status.message || `Trying ${status.address}…`;
+      updateUI();
     } else if (status.status === 'connected') {
+      state.reconnecting = false;
       el.reconnectBanner.hidden = true;
       showToast(`Reconnected to ${status.address}`, 'success');
+      updateUI();
     } else {
+      state.reconnecting = false;
       el.reconnectBanner.hidden = true;
       if (status.message) showToast(status.message, 'error');
+      updateUI();
+    }
+  });
+
+  window.axiom.onWirelessState((wsState) => {
+    state.wirelessState = wsState;
+    if (wsState.state === 'connected' && !el.wirelessModal.hidden && state.wirelessTab === 'qr') {
+      closeWirelessModal();
+      showToast(wsState.message || 'Connected over Wi-Fi', 'success');
+    } else if (!el.wirelessModal.hidden) {
+      renderWirelessModal();
     }
   });
 

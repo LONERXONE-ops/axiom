@@ -709,6 +709,15 @@ canvas:focus-visible {
   display: none;
 }
 
+.stage-pill-bottom {
+  top: auto;
+  bottom: 10px;
+  font-size: 11px;
+  max-width: calc(100% - 20px);
+  white-space: normal;
+  text-align: center;
+}
+
 .stage-overlay-card {
   position: absolute;
   inset: 0;
@@ -1805,6 +1814,133 @@ canvas:focus-visible {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-secondary);
+}
+
+/* Part 2: QR Pairing, State Machine Pill, Diagnostics & Security Note (Pure B&W) */
+.wireless-state-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.wireless-state-bar.is-failed {
+  border-style: dashed;
+  border-color: var(--ink-primary);
+}
+
+.wireless-state-bar.is-connected {
+  border-color: var(--ink-primary);
+}
+
+.state-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ink-primary);
+  color: var(--ink-on-accent);
+  flex-shrink: 0;
+}
+
+.qr-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 10px;
+}
+
+.qr-img {
+  width: 184px;
+  height: 184px;
+  border-radius: 8px;
+  background: #FFFFFF;
+  padding: 6px;
+  display: block;
+}
+
+.qr-steps {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  text-align: left;
+  width: 100%;
+}
+
+.qr-steps li + li {
+  margin-top: 3px;
+}
+
+.diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.diag-row {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+}
+
+.diag-row.is-fail {
+  border-style: dashed;
+  border-color: var(--ink-primary);
+}
+
+.diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.diag-detail {
+  color: var(--ink-secondary);
+  font-size: 11px;
+}
+
+.security-note {
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.paired-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-muted);
+  background: transparent;
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.paired-dot.is-online {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
 }
 
 /* Toasts */

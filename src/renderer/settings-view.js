@@ -236,10 +236,22 @@
               s.clipboardSync
             )}
             ${this._renderToggle(
+              'wifiAutoTune',
+              'Auto-tune stream for Wi-Fi',
+              'Automatically use lower resolution and bitrate on Wi-Fi for smoother latency (ignored when Custom preset is selected).',
+              s.wifiAutoTune
+            )}
+            ${this._renderToggle(
               'autoReconnectWireless',
               'Auto-reconnect paired Wi-Fi devices',
-              'Automatically try reconnecting if a wireless mirroring session drops unexpectedly.',
+              'Automatically retry with backoff (up to 30s) if a wireless session drops unexpectedly.',
               s.autoReconnectWireless
+            )}
+            ${this._renderToggle(
+              'disableTcpipOnDisconnect',
+              'Disable Wi-Fi ADB on disconnect (USB TCP/IP)',
+              'Runs adb usb when disconnecting a session started via USB TCP/IP to turn port 5555 back off.',
+              s.disableTcpipOnDisconnect
             )}
             <div class="field" style="margin-top: 14px;">
               <label class="field-label" for="set-push-folder">Default destination folder on phone</label>
