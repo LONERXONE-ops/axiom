@@ -64,6 +64,9 @@ function connectAndReadExact(port, bytesNeeded, timeoutMs) {
       buffer = buffer.length ? Buffer.concat([buffer, chunk]) : Buffer.from(chunk);
       if (buffer.length >= bytesNeeded) {
         settled = true;
+        // Pause socket immediately so subsequent bytes (64-byte device name,
+        // codec ID, session header) are never dropped while controlSocket connects.
+        socket.pause();
         cleanup();
         resolve({
           socket,
@@ -126,6 +129,7 @@ function readExactFromSocket(socket, initialRemainder, bytesNeeded, timeoutMs = 
       buffer = buffer.length ? Buffer.concat([buffer, chunk]) : Buffer.from(chunk);
       if (buffer.length >= bytesNeeded) {
         settled = true;
+        socket.pause();
         cleanup();
         resolve({
           exact: buffer.subarray(0, bytesNeeded),
@@ -153,6 +157,7 @@ function readExactFromSocket(socket, initialRemainder, bytesNeeded, timeoutMs = 
     socket.on('data', onData);
     socket.on('error', onError);
     socket.on('close', onClose);
+    socket.resume();
   });
 }
 
@@ -237,7 +242,10 @@ class DeviceServerSession extends EventEmitter {
     await this.adb.forward(serial, this.localPort, socketName);
     this._forwardActive = true;
 
-    // 3. Build server launch args matching scrcpy v5.0.1 exactly
+    // 3. Build minimal non-default server launch args matching scrcpy v5.0.1.
+    // Keeping the app_process command line well under 256 bytes avoids a Samsung
+    // MediaCodec bug where CCodec::customConfigVideoEncoder overflows a fixed stack
+    // buffer when copying /proc/self/cmdline.
     const maxSize = Number(options.maxSize) || 0;
     const maxFps = Number(options.maxFps) || 60;
     const bitrateBps = Math.round((Number(options.bitrateMbps) || 8) * 1000000);
@@ -254,26 +262,23 @@ class DeviceServerSession extends EventEmitter {
       'com.genymobile.scrcpy.Server',
       SERVER_VERSION,
       `scid=${this.scid}`,
-      'log_level=info',
-      'video=true',
       'audio=false',
-      'video_codec=h264',
       'tunnel_forward=true',
-      'control=true',
-      `stay_awake=${stayAwake ? 'true' : 'false'}`,
-      `clipboard_autosync=${clipboardAutosync ? 'true' : 'false'}`,
-      'power_off_on_close=false',
-      'cleanup=true',
-      'power_on=true',
     ];
 
+    if (stayAwake) {
+      serverArgs.push('stay_awake=true');
+    }
+    if (!clipboardAutosync) {
+      serverArgs.push('clipboard_autosync=false');
+    }
     if (maxSize > 0) {
       serverArgs.push(`max_size=${maxSize}`);
     }
     if (maxFps > 0) {
       serverArgs.push(`max_fps=${maxFps}`);
     }
-    if (bitrateBps > 0) {
+    if (bitrateBps > 0 && bitrateBps !== 8000000) {
       serverArgs.push(`video_bit_rate=${bitrateBps}`);
     }
 
@@ -379,6 +384,7 @@ class DeviceServerSession extends EventEmitter {
       }
     });
     this.demuxer.attach(this.videoSocket, metaRes.remainder);
+    this.videoSocket.resume();
 
     this.controlSocket.on('close', () => {
       if (this.active && !this.stopping) {

@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('axiom', {
   // Window controls (M2)
   setAlwaysOnTop: (flag) => ipcRenderer.invoke('window:always-on-top', flag),
   toggleFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
+  setLayoutSize: (size) => ipcRenderer.invoke('window:set-layout-size', size),
+  getWindowBounds: () => ipcRenderer.invoke('window:get-bounds'),
   windowMinimize: () => ipcRenderer.send('window:minimize'),
   windowMaximize: () => ipcRenderer.send('window:maximize'),
   windowClose: () => ipcRenderer.send('window:close'),

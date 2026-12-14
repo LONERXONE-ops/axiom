@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, clipboard, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, dialog, nativeImage, screen } = require('electron');
 
 const { SettingsStore } = require('./settings');
 const { AdbManager, isWirelessSerial, getResourcesBaseDir } = require('./adb');
@@ -45,9 +45,17 @@ function broadcastSessionState() {
 }
 
 function getAppIcon() {
-  const iconPath = path.join(getResourcesBaseDir(), 'icons', 'icon.png');
-  if (fs.existsSync(iconPath)) {
-    return nativeImage.createFromPath(iconPath);
+  const iconsDir = path.join(getResourcesBaseDir(), 'icons');
+  const preferred =
+    process.platform === 'win32'
+      ? path.join(iconsDir, 'icon.ico')
+      : path.join(iconsDir, 'icon.png');
+  if (fs.existsSync(preferred)) {
+    return nativeImage.createFromPath(preferred);
+  }
+  const fallback = path.join(iconsDir, 'icon.png');
+  if (fs.existsSync(fallback)) {
+    return nativeImage.createFromPath(fallback);
   }
   return undefined;
 }
@@ -67,18 +75,32 @@ function getDragIcon() {
   );
 }
 
+function getClampedWorkArea() {
+  try {
+    const disp = mainWindow
+      ? screen.getDisplayMatching(mainWindow.getBounds())
+      : screen.getPrimaryDisplay();
+    return disp.workAreaSize;
+  } catch (_) {
+    return { width: 1440, height: 900 };
+  }
+}
+
 function createWindow() {
   const settings = settingsStore.getAll();
+  const workArea = getClampedWorkArea();
+  const initHeight = Math.min(820, Math.max(600, workArea.height - 64));
+  const initWidth = 448;
 
   mainWindow = new BrowserWindow({
-    width: 1120,
-    height: 780,
-    minWidth: 680,
-    minHeight: 540,
-    backgroundColor: '#0A0B0E',
+    width: initWidth,
+    height: initHeight,
+    minWidth: 320,
+    minHeight: 520,
+    backgroundColor: '#000000',
     title: 'AXIOM',
     icon: getAppIcon(),
-    frame: true,
+    frame: false,
     autoHideMenuBar: true,
     alwaysOnTop: Boolean(settings.alwaysOnTop),
     show: false,
@@ -92,6 +114,13 @@ function createWindow() {
       webviewTag: false,
     },
   });
+
+  if (process.platform === 'darwin' && app.dock) {
+    const dockIcon = getAppIcon();
+    if (dockIcon && !dockIcon.isEmpty()) {
+      app.dock.setIcon(dockIcon);
+    }
+  }
 
   mainWindow.setMenuBarVisibility(false);
 
@@ -387,6 +416,31 @@ function registerServicesAndIpc() {
     const next = !mainWindow.isFullScreen();
     mainWindow.setFullScreen(next);
     return { ok: true, fullscreen: next };
+  });
+
+  ipcMain.handle('window:set-layout-size', (_event, { width, height }) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    if (mainWindow.isFullScreen() || mainWindow.isMaximized()) return { ok: false };
+    const workArea = getClampedWorkArea();
+    const cur = mainWindow.getBounds();
+    const targetW = Math.max(
+      320,
+      Math.min(workArea.width - 32, Math.round(Number(width) || cur.width))
+    );
+    const targetH = Math.max(
+      520,
+      Math.min(workArea.height - 32, Math.round(Number(height) || cur.height))
+    );
+    // Keep top-left anchored inside screen bounds so the phone stays steady when revealing controls
+    const nextX = Math.max(0, Math.min(cur.x, workArea.width - targetW));
+    const nextY = Math.max(0, Math.min(cur.y, workArea.height - targetH));
+    mainWindow.setBounds({ x: nextX, y: nextY, width: targetW, height: targetH }, true);
+    return { ok: true, width: targetW, height: targetH };
+  });
+
+  ipcMain.handle('window:get-bounds', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { width: 448, height: 800 };
+    return mainWindow.getBounds();
   });
 
   ipcMain.on('window:minimize', () => mainWindow && mainWindow.minimize());

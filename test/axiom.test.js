@@ -358,7 +358,9 @@ test('M8: Settings presets, paired devices persistence, security flags, and zero
 
   // Verify zero mention of "scrcpy" anywhere in renderer UI files
   const rendererDir = path.join(__dirname, '../src/renderer');
-  for (const file of fs.readdirSync(rendererDir)) {
+  for (const entry of fs.readdirSync(rendererDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = entry.name;
     const content = fs.readFileSync(path.join(rendererDir, file), 'utf8');
     // Ignore technical comment lines in JS, check user-facing text / full HTML & CSS
     if (file.endsWith('.html') || file.endsWith('.css')) {
@@ -368,6 +370,21 @@ test('M8: Settings presets, paired devices persistence, security flags, and zero
       assert.ok(!/scrcpy/i.test(stripped), `Found forbidden "scrcpy" string in ${file}`);
     }
   }
+
+  // Verify pure black & white monochrome app-wide CSS (every hex color has R===G===B)
+  const css = fs.readFileSync(path.join(rendererDir, 'styles.css'), 'utf8');
+  const hexMatches = css.match(/#[0-9a-fA-F]{6}\b/g) || [];
+  for (const hex of hexMatches) {
+    const r = hex.slice(1, 3).toLowerCase();
+    const g = hex.slice(3, 5).toLowerCase();
+    const b = hex.slice(5, 7).toLowerCase();
+    assert.ok(r === g && g === b, `Expected monochrome B&W hex in styles.css, found ${hex}`);
+  }
+
+  // Verify transparent logo cutout assets exist
+  assert.ok(fs.existsSync(path.join(__dirname, '../resources/icons/icon.png')));
+  assert.ok(fs.existsSync(path.join(__dirname, '../resources/icons/icon.ico')));
+  assert.ok(fs.existsSync(path.join(__dirname, '../src/renderer/assets/logo-cutout.png')));
 
   // Verify hardened Electron BrowserWindow security settings
   const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
