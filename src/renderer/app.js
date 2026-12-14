@@ -94,7 +94,7 @@
   };
 
   const GUTTER_COLLAPSED_W = 50;   // Closer compact hovering logo + gap
-  const GUTTER_EXPANDED_W = 148;   // Compact logo + smaller spring bubbles + hover label room
+  const GUTTER_EXPANDED_W = 216;   // Compact logo + bubbles + full transparent room for hover labels (never clips!)
   const FILES_W = 296;             // Files panel + gap
   const BASE_PHONE_W = 276;
   const DEFAULT_PHONE_H = 590;
@@ -144,6 +144,11 @@
     if (!state.transparent) return;
     setClickThrough(!isPointInteractive(e.clientX, e.clientY));
   });
+
+  // Immediately disable click-through whenever pointer enters phone or logo
+  el.phoneCutout.addEventListener('pointerenter', () => setClickThrough(false));
+  el.canvas.addEventListener('pointerenter', () => setClickThrough(false));
+  el.logoFloater.addEventListener('pointerenter', () => setClickThrough(false));
 
   // =========================================================================
   // Dynamic Window Sizing (awaited IPC + ResizeObserver, zero fixed timeouts)
@@ -306,10 +311,15 @@
     shouldIgnore: (e) => Boolean(e.target.closest('button, select, input, .device-card-row')),
   });
 
-  // Clicking anywhere outside the logo & bubbles collapses open bubbles
+  // Clicking outside the logo & bubbles collapses open bubbles.
+  // If user clicked directly on the live phone canvas, collapse after pointerup so the tap still lands!
   window.addEventListener('pointerdown', (e) => {
     if (!state.bubblesOpen) return;
     if (e.target.closest('#logo-floater') || e.target.closest('#bubbles-cluster')) return;
+    if (e.target === el.canvas) {
+      window.addEventListener('pointerup', () => setBubblesOpen(false), { once: true });
+      return;
+    }
     setBubblesOpen(false);
   });
 
@@ -1326,7 +1336,8 @@
 
     if (session.connected && !wasConnected) {
       setBubblesOpen(false);
-      if (session.screenWidth && session.screenHeight) {
+      // Only seed input size if video:session has not already delivered exact videoSize
+      if (!state.streamWidth && session.screenWidth && session.screenHeight) {
         inputController.setDeviceSize(session.screenWidth, session.screenHeight);
       }
       filesPanel.onConnectionChanged(true);

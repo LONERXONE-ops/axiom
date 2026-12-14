@@ -337,17 +337,30 @@ class ControlChannel extends EventEmitter {
     return true;
   }
 
-  sendTouch({ action, x, y, screenWidth, screenHeight, pressure, actionButton, buttons, pointerId }) {
-    const w = screenWidth || this._screenWidth;
-    const h = screenHeight || this._screenHeight;
+  sendTouch({ action, x, y, normX, normY, screenWidth, screenHeight, pressure, actionButton, buttons, pointerId }) {
+    // ALWAYS prefer the authoritative video session dimensions (this._screenWidth/Height)
+    // because scrcpy's PositionMapper.map() drops any touch event whose screenSize does
+    // not exactly equal the encoder's videoSize (e.g. 460x1024 vs 464x1024 padded or 720x1600 physical).
+    const w = this._screenWidth || screenWidth;
+    const h = this._screenHeight || screenHeight;
     if (!w || !h) return false;
+
+    const mappedX =
+      typeof normX === 'number' && !Number.isNaN(normX)
+        ? Math.round(clamp(normX, 0, 1) * (w - 1))
+        : clamp(x, 0, w - 1);
+    const mappedY =
+      typeof normY === 'number' && !Number.isNaN(normY)
+        ? Math.round(clamp(normY, 0, 1) * (h - 1))
+        : clamp(y, 0, h - 1);
+
     const p = pressure !== undefined ? pressure : action === MOTION_ACTION.UP ? 0.0 : 1.0;
     return this._write(
       serializeInjectTouchEvent({
         action,
         pointerId: pointerId !== undefined ? pointerId : POINTER_ID_MOUSE,
-        x: clamp(x, 0, w - 1),
-        y: clamp(y, 0, h - 1),
+        x: mappedX,
+        y: mappedY,
         screenWidth: w,
         screenHeight: h,
         pressure: p,
@@ -357,14 +370,24 @@ class ControlChannel extends EventEmitter {
     );
   }
 
-  sendScroll({ x, y, screenWidth, screenHeight, hscroll, vscroll, buttons = 0 }) {
-    const w = screenWidth || this._screenWidth;
-    const h = screenHeight || this._screenHeight;
+  sendScroll({ x, y, normX, normY, screenWidth, screenHeight, hscroll, vscroll, buttons = 0 }) {
+    const w = this._screenWidth || screenWidth;
+    const h = this._screenHeight || screenHeight;
     if (!w || !h) return false;
+
+    const mappedX =
+      typeof normX === 'number' && !Number.isNaN(normX)
+        ? Math.round(clamp(normX, 0, 1) * (w - 1))
+        : clamp(x, 0, w - 1);
+    const mappedY =
+      typeof normY === 'number' && !Number.isNaN(normY)
+        ? Math.round(clamp(normY, 0, 1) * (h - 1))
+        : clamp(y, 0, h - 1);
+
     return this._write(
       serializeInjectScrollEvent({
-        x: clamp(x, 0, w - 1),
-        y: clamp(y, 0, h - 1),
+        x: mappedX,
+        y: mappedY,
         screenWidth: w,
         screenHeight: h,
         hscroll,

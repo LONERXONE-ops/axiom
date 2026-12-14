@@ -80,16 +80,20 @@
 
     mapClientToDevice(clientX, clientY) {
       const rect = this.canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height || !this.deviceWidth || !this.deviceHeight) {
+      if (!rect.width || !rect.height) {
         return null;
       }
       const normX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const normY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      const w = this.deviceWidth || this.canvas.width || 0;
+      const h = this.deviceHeight || this.canvas.height || 0;
       return {
-        x: Math.round(normX * (this.deviceWidth - 1)),
-        y: Math.round(normY * (this.deviceHeight - 1)),
-        screenWidth: this.deviceWidth,
-        screenHeight: this.deviceHeight,
+        normX,
+        normY,
+        x: w > 0 ? Math.round(normX * (w - 1)) : 0,
+        y: h > 0 ? Math.round(normY * (h - 1)) : 0,
+        screenWidth: w,
+        screenHeight: h,
       };
     }
 
@@ -130,6 +134,8 @@
 
         window.axiom.sendTouch({
           action: MOTION_ACTION.DOWN,
+          normX: pos.normX,
+          normY: pos.normY,
           x: pos.x,
           y: pos.y,
           screenWidth: pos.screenWidth,
@@ -146,6 +152,8 @@
         if (!pos) return;
         window.axiom.sendTouch({
           action: MOTION_ACTION.MOVE,
+          normX: pos.normX,
+          normY: pos.normY,
           x: pos.x,
           y: pos.y,
           screenWidth: pos.screenWidth,
@@ -171,6 +179,8 @@
 
         window.axiom.sendTouch({
           action: MOTION_ACTION.UP,
+          normX: pos.normX,
+          normY: pos.normY,
           x: pos.x,
           y: pos.y,
           screenWidth: pos.screenWidth,
@@ -201,6 +211,8 @@
 
           if (Math.abs(hscroll) > 0.001 || Math.abs(vscroll) > 0.001) {
             window.axiom.sendScroll({
+              normX: pos.normX,
+              normY: pos.normY,
               x: pos.x,
               y: pos.y,
               screenWidth: pos.screenWidth,

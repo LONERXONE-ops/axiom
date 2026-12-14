@@ -204,6 +204,7 @@ class DeviceServerSession extends EventEmitter {
     this.demuxer = null;
     this.deviceName = '';
     this.realScreenSize = null;
+    this.videoSize = null;
     this.active = false;
     this.stopping = false;
     this._forwardActive = false;
@@ -217,6 +218,7 @@ class DeviceServerSession extends EventEmitter {
     this.stopping = false;
     this.serial = serial;
     this.scid = generateScid();
+    this.videoSize = null;
     this._serverLogs = [];
 
     const jarPath = getServerJarPath();
@@ -369,7 +371,10 @@ class DeviceServerSession extends EventEmitter {
       // 8. Attach incremental video stream demuxer (passing any buffered remainder!)
       this.demuxer = new VideoStreamDemuxer();
       this.demuxer.on('codec', (info) => this.emit('codec', info));
-      this.demuxer.on('session', (session) => this.emit('session', session));
+      this.demuxer.on('session', (session) => {
+        this.videoSize = { width: session.width, height: session.height };
+        this.emit('session', session);
+      });
       this.demuxer.on('packet', (pkt) => this.emit('packet', pkt));
       this.demuxer.on('error', (err) => {
         if (!this.stopping) {
@@ -403,6 +408,7 @@ class DeviceServerSession extends EventEmitter {
         scid: this.scid,
         deviceName: this.deviceName,
         realScreenSize: this.realScreenSize,
+        videoSize: this.videoSize,
         controlSocket: this.controlSocket,
       };
     } catch (err) {

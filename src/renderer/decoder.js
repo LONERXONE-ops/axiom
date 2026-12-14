@@ -324,9 +324,12 @@
         frame.close();
         return;
       }
+      // Only infer dimensions from VideoFrame if no authoritative session packet has arrived yet.
+      // Never overwrite session videoSize with macroblock-padded codedWidth (e.g. 464 vs 460),
+      // which would break PositionMapper coordinate validation on the Android server.
       const fw = frame.displayWidth || frame.codedWidth;
       const fh = frame.displayHeight || frame.codedHeight;
-      if (fw > 0 && fh > 0 && (fw !== this.videoWidth || fh !== this.videoHeight)) {
+      if (fw > 0 && fh > 0 && (!this.videoWidth || !this.videoHeight)) {
         this.videoWidth = fw;
         this.videoHeight = fh;
         this._updateCanvasSize(fw, fh);

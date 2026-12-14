@@ -739,3 +739,58 @@ test('M4: Screen-off mode sends direct BACK keycode without waking physical disp
 
   control.detach();
 });
+
+test('M3: ControlChannel remaps cursor touch/scroll to authoritative videoSize and labels fit in gutter', () => {
+  const written = [];
+  const mockSocket = new EventEmitter();
+  mockSocket.destroyed = false;
+  mockSocket.writable = true;
+  mockSocket.write = (buf) => written.push(buf);
+
+  const control = new ControlChannel();
+  // Authoritative videoSize from server session packet (e.g. Samsung 720x1600 scaled to max_size=1024 -> 460x1024)
+  control.attach(mockSocket, 460, 1024);
+
+  // Renderer sends stale/macroblock-padded screenWidth=464 or physical 720x1600 alongside normX/normY
+  const okTouch = control.sendTouch({
+    action: MOTION_ACTION.DOWN,
+    normX: 0.5,
+    normY: 0.25,
+    x: 360,
+    y: 400,
+    screenWidth: 464,
+    screenHeight: 1024,
+  });
+  assert.equal(okTouch, true);
+  assert.equal(written.length, 1);
+  // Must serialize exact videoSize 460x1024 (PositionMapper drops events if screenSize != videoSize)
+  assert.equal(written[0].readUInt16BE(18), 460);
+  assert.equal(written[0].readUInt16BE(20), 1024);
+  assert.equal(written[0].readInt32BE(10), Math.round(0.5 * 459));
+  assert.equal(written[0].readInt32BE(14), Math.round(0.25 * 1023));
+
+  written.length = 0;
+  const okScroll = control.sendScroll({
+    normX: 0.5,
+    normY: 0.5,
+    x: 360,
+    y: 800,
+    screenWidth: 720,
+    screenHeight: 1600,
+    hscroll: 0,
+    vscroll: -4,
+  });
+  assert.equal(okScroll, true);
+  assert.equal(written[0].readUInt16BE(9), 460);
+  assert.equal(written[0].readUInt16BE(11), 1024);
+  assert.equal(written[0].readInt32BE(1), Math.round(0.5 * 459));
+  assert.equal(written[0].readInt32BE(5), Math.round(0.5 * 1023));
+
+  // Verify expanded gutter leaves enough transparent clearance for full bubble hover labels
+  const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const m = appJs.match(/GUTTER_EXPANDED_W\s*=\s*(\d+)/);
+  assert.ok(m, 'GUTTER_EXPANDED_W constant should exist in app.js');
+  assert.ok(Number(m[1]) >= 200, `Expected GUTTER_EXPANDED_W >= 200 for unclipped labels, got ${m[1]}`);
+
+  control.detach();
+});

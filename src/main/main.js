@@ -296,8 +296,17 @@ async function connectToDevice(serial) {
       clipboardSync: settings.clipboardSync,
     });
 
-    const initialW = started.realScreenSize ? started.realScreenSize.width : 0;
-    const initialH = started.realScreenSize ? started.realScreenSize.height : 0;
+    // Prefer authoritative video stream session dimensions (already parsed when
+    // the session header arrives in the initial metadata TCP segment) over
+    // physical `wm size` so ControlChannel never sends a mismatched screenSize.
+    const initialW =
+      (started.videoSize && started.videoSize.width) ||
+      (started.realScreenSize && started.realScreenSize.width) ||
+      0;
+    const initialH =
+      (started.videoSize && started.videoSize.height) ||
+      (started.realScreenSize && started.realScreenSize.height) ||
+      0;
 
     controlChannel.attach(started.controlSocket, initialW, initialH);
     clipboardSync.setEnabled(settings.clipboardSync);
