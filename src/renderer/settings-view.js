@@ -1,33 +1,30 @@
 'use strict';
 
 /**
- * M2–M8 Settings view (accessible modal workspace):
- * - Stream presets (Low / Balanced / High / Custom) + custom max size, FPS, bitrate
- * - FPS + latency overlay toggle (hidden by default)
- * - Screen-off on connect + stay awake toggles (M4)
- * - Clipboard sync toggle (M5)
- * - Configurable drag-drop destination folder (M6)
- * - Auto-reconnect wireless toggle (M7)
- * - Configurable keyboard shortcuts recorder (M3)
+ * M2–M8 Settings view (monochrome in-phone sheet, zero scroll-jump on toggle):
+ * - 4-tab segmented control that fits cleanly without horizontal scrollbars
+ * - 2x2 stream preset grid (Low / Balanced / High / Custom) + conditional custom fields
+ * - Grouped settings cards with in-place toggle updates & preserved scroll position
+ * - Keyboard shortcut recorder (M3), Screen-off / Stay awake (M4), Clipboard / Files / Wireless (M5–M7)
  */
 (function initAxiomSettingsView(global) {
   const SHORTCUT_LABELS = {
     back: 'Back',
     home: 'Home',
-    recents: 'Recents / App switcher',
-    power: 'Power button',
-    rotate: 'Rotate display',
-    screenOff: 'Toggle phone screen off',
+    recents: 'Recents',
+    power: 'Power',
+    rotate: 'Rotate',
+    screenOff: 'Screen off',
     volumeUp: 'Volume up',
     volumeDown: 'Volume down',
-    fullscreen: 'Toggle fullscreen',
+    fullscreen: 'Fullscreen',
   };
 
   const PRESET_DEFS = [
-    { id: 'low', title: 'Low', desc: '720p · 30 fps · 4 Mbps — ideal for slower Wi-Fi' },
-    { id: 'balanced', title: 'Balanced', desc: '1280p · 60 fps · 8 Mbps — default recommended' },
-    { id: 'high', title: 'High', desc: '1920p · 60 fps · 16 Mbps — sharp USB mirroring' },
-    { id: 'custom', title: 'Custom', desc: 'Set exact resolution cap, frame rate, and bitrate' },
+    { id: 'low', title: 'Low', meta: '720p · 30fps · 4M' },
+    { id: 'balanced', title: 'Balanced', meta: '1280p · 60fps · 8M' },
+    { id: 'high', title: 'High', meta: '1920p · 60fps · 16M' },
+    { id: 'custom', title: 'Custom', meta: 'Manual tuning' },
   ];
 
   class AxiomSettingsView {
@@ -46,7 +43,7 @@
     open(currentSettings) {
       this.settings = JSON.parse(JSON.stringify(currentSettings));
       this.recordingAction = null;
-      this.render();
+      this.render({ preserveScroll: false });
       this.modalEl.hidden = false;
       this.modalEl.setAttribute('aria-hidden', 'false');
       const closeBtn = this.modalEl.querySelector('[data-action="close-settings"]');
@@ -63,11 +60,21 @@
       return !this.modalEl.hidden;
     }
 
-    async _patch(patch) {
+    /**
+     * Persists a settings patch.
+     * - When `rerender` is false (e.g. checkbox toggles), updates settings in place
+     *   without tearing down the DOM so scroll position & toggle animation stay intact.
+     * - When `rerender` is true (e.g. preset change or shortcut record), preserves
+     *   the exact scrollTop of #settings-body-content so the view never jumps to the top.
+     */
+    async _patch(patch, options = {}) {
+      const rerender = options.rerender !== false;
       const updated = await window.axiom.updateSettings(patch);
       this.settings = updated;
       this.onSettingsUpdated(updated);
-      this.render();
+      if (rerender) {
+        this.render({ preserveScroll: true });
+      }
     }
 
     _bindGlobalKeyRecorder() {
@@ -78,14 +85,14 @@
           e.stopPropagation();
           if (e.key === 'Escape') {
             this.recordingAction = null;
-            this.render();
+            this.render({ preserveScroll: true });
             return;
           }
           const combo = global.AxiomInput.getShortcutStringFromEvent(e);
           if (!combo) return;
           const action = this.recordingAction;
           this.recordingAction = null;
-          this._patch({ shortcuts: { [action]: combo } });
+          this._patch({ shortcuts: { [action]: combo } }, { rerender: true });
           return;
         }
         if (e.key === 'Escape') {
@@ -94,47 +101,48 @@
       });
     }
 
-    render() {
+    render(options = {}) {
       if (!this.settings) return;
+      const preserveScroll = options.preserveScroll !== false;
+      const prevBody = this.modalEl.querySelector('#settings-body-content');
+      const savedScrollTop = preserveScroll && prevBody ? prevBody.scrollTop : 0;
+
       const s = this.settings;
 
       const tabs = [
-        { id: 'display', label: 'Display & Stream' },
-        { id: 'controls', label: 'Controls & Shortcuts' },
-        { id: 'sync', label: 'Clipboard & Files' },
-        { id: 'about', label: 'About AXIOM' },
+        { id: 'display', label: 'Stream' },
+        { id: 'controls', label: 'Keys' },
+        { id: 'sync', label: 'Sync' },
+        { id: 'about', label: 'About' },
       ];
 
       this.modalEl.innerHTML = `
         <div class="modal-backdrop" data-action="close-settings"></div>
-        <div class="modal-card modal-card-lg" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-          <div class="modal-header">
-            <div>
-              <h2 id="settings-title" class="modal-title">Settings</h2>
-              <p class="modal-subtitle">Stream changes take effect on your next connection.</p>
-            </div>
-            <button type="button" class="icon-btn" data-action="close-settings" aria-label="Close settings">
+        <div class="modal-card modal-card-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+          <div class="modal-header settings-header">
+            <h2 id="settings-title" class="modal-title">Settings</h2>
+            <button type="button" class="icon-btn icon-btn-sm" data-action="close-settings" aria-label="Close settings">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 5l10 10M15 5 5 15"/></svg>
             </button>
           </div>
-          <div class="settings-layout">
-            <nav class="settings-nav" aria-label="Settings sections">
+          <div class="settings-nav-wrap">
+            <nav class="settings-nav" role="tablist" aria-label="Settings sections">
               ${tabs
                 .map(
                   (t) => `
-                <button type="button" class="settings-tab ${
+                <button type="button" role="tab" class="settings-tab ${
                   this.activeTab === t.id ? 'is-active' : ''
-                }" data-tab="${t.id}" aria-current="${this.activeTab === t.id ? 'page' : 'false'}">
+                }" data-tab="${t.id}" aria-selected="${this.activeTab === t.id ? 'true' : 'false'}">
                   ${t.label}
                 </button>`
                 )
                 .join('')}
             </nav>
-            <div class="settings-body" id="settings-body-content"></div>
           </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-ghost" data-action="reset-settings">Reset to defaults</button>
-            <button type="button" class="btn btn-primary" data-action="close-settings">Done</button>
+          <div class="settings-body" id="settings-body-content"></div>
+          <div class="modal-footer settings-footer">
+            <button type="button" class="btn btn-ghost btn-sm" data-action="reset-settings">Reset</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="close-settings">Done</button>
           </div>
         </div>
       `;
@@ -144,63 +152,72 @@
       if (this.activeTab === 'display') {
         body.innerHTML = `
           <section class="settings-section">
-            <h3 class="settings-heading">Quality preset</h3>
+            <div class="settings-heading-row">
+              <h3 class="settings-heading">Quality preset</h3>
+              <span class="settings-note">Applies on reconnect</span>
+            </div>
             <div class="preset-grid" role="radiogroup" aria-label="Video quality preset">
               ${PRESET_DEFS.map(
                 (p) => `
-                <label class="radio-card ${s.preset === p.id ? 'is-selected' : ''}">
+                <label class="preset-tile ${s.preset === p.id ? 'is-selected' : ''}">
                   <input type="radio" name="preset" value="${p.id}" ${s.preset === p.id ? 'checked' : ''} />
-                  <span class="radio-dot" aria-hidden="true"></span>
-                  <span class="radio-copy">
-                    <span class="radio-title">${p.title}</span>
-                    <span class="radio-desc">${p.desc}</span>
-                  </span>
+                  <span class="preset-tile-title">${p.title}</span>
+                  <span class="preset-tile-meta tabular">${p.meta}</span>
                 </label>`
               ).join('')}
             </div>
 
-            <div class="custom-grid ${s.preset === 'custom' ? '' : 'is-dimmed'}">
-              <div class="field">
-                <label class="field-label" for="set-max-size">Max dimension (px, 0 = native)</label>
-                <input id="set-max-size" class="input tabular" type="number" min="0" max="4096" step="64" value="${s.maxSize}" />
-              </div>
-              <div class="field">
-                <label class="field-label" for="set-max-fps">Frame rate (fps)</label>
-                <input id="set-max-fps" class="input tabular" type="number" min="15" max="120" step="5" value="${s.maxFps}" />
-              </div>
-              <div class="field">
-                <label class="field-label" for="set-bitrate">Bitrate (Mbps)</label>
-                <input id="set-bitrate" class="input tabular" type="number" min="1" max="50" step="1" value="${s.bitrateMbps}" />
-              </div>
-            </div>
+            ${
+              s.preset === 'custom'
+                ? `<div class="settings-card settings-card-pad">
+                    <div class="custom-grid">
+                      <div class="field">
+                        <label class="field-label" for="set-max-size">Max px</label>
+                        <input id="set-max-size" class="input tabular" type="number" min="0" max="4096" step="64" value="${s.maxSize}" />
+                      </div>
+                      <div class="field">
+                        <label class="field-label" for="set-max-fps">FPS</label>
+                        <input id="set-max-fps" class="input tabular" type="number" min="15" max="120" step="5" value="${s.maxFps}" />
+                      </div>
+                      <div class="field">
+                        <label class="field-label" for="set-bitrate">Mbps</label>
+                        <input id="set-bitrate" class="input tabular" type="number" min="1" max="50" step="1" value="${s.bitrateMbps}" />
+                      </div>
+                    </div>
+                    <p class="field-hint" style="margin-top:6px;">Set Max px to 0 for native phone resolution.</p>
+                  </div>`
+                : ''
+            }
           </section>
 
           <section class="settings-section">
             <h3 class="settings-heading">Display & power</h3>
-            ${this._renderToggle(
-              'showStats',
-              'Show FPS & latency indicator',
-              'Display a live performance overlay in the top-right corner of the mirror stage.',
-              s.showStats
-            )}
-            ${this._renderToggle(
-              'screenOffOnConnect',
-              'Turn phone screen off while connected',
-              'Keep mirroring and full control active while the physical display stays dark. Screen automatically restores on disconnect.',
-              s.screenOffOnConnect
-            )}
-            ${this._renderToggle(
-              'stayAwake',
-              'Keep phone awake while connected',
-              'Prevent the device from sleeping during an active session.',
-              s.stayAwake
-            )}
-            ${this._renderToggle(
-              'alwaysOnTop',
-              'Always on top',
-              'Keep the AXIOM window floating above other desktop apps.',
-              s.alwaysOnTop
-            )}
+            <div class="settings-card">
+              ${this._renderToggle(
+                'screenOffOnConnect',
+                'Screen off on connect',
+                'Keep physical screen dark while controlling',
+                s.screenOffOnConnect
+              )}
+              ${this._renderToggle(
+                'stayAwake',
+                'Keep phone awake',
+                'Prevent sleep while mirrored',
+                s.stayAwake
+              )}
+              ${this._renderToggle(
+                'alwaysOnTop',
+                'Always on top',
+                'Float AXIOM above other windows',
+                s.alwaysOnTop
+              )}
+              ${this._renderToggle(
+                'showStats',
+                'FPS & latency HUD',
+                'Show live stream stats overlay',
+                s.showStats
+              )}
+            </div>
           </section>
         `;
       } else if (this.activeTab === 'controls') {
@@ -212,7 +229,7 @@
               <div class="shortcut-row">
                 <span class="shortcut-label">${label}</span>
                 <button type="button" class="shortcut-chip ${isRec ? 'is-recording' : ''}" data-record="${action}">
-                  ${isRec ? 'Press keys… (Esc to cancel)' : current || 'Unassigned'}
+                  ${isRec ? 'Press keys…' : current || 'None'}
                 </button>
               </div>
             `;
@@ -220,48 +237,56 @@
           .join('');
         body.innerHTML = `
           <section class="settings-section">
-            <h3 class="settings-heading">Keyboard shortcuts</h3>
-            <p class="settings-help">Click any shortcut to record a new key combination. Shortcuts apply when the mirror stage is active.</p>
-            <div class="shortcut-list">${rows}</div>
+            <div class="settings-heading-row">
+              <h3 class="settings-heading">Shortcuts</h3>
+              <span class="settings-note">Click to rebind</span>
+            </div>
+            <div class="settings-card shortcut-card">${rows}</div>
+            <p class="field-hint" style="margin-top:8px;">Tip: Ctrl+Scroll scales the phone · Ctrl+0 resets to 100%.</p>
           </section>
         `;
       } else if (this.activeTab === 'sync') {
         body.innerHTML = `
           <section class="settings-section">
-            <h3 class="settings-heading">Clipboard & transfers</h3>
-            ${this._renderToggle(
-              'clipboardSync',
-              'Bidirectional clipboard sync',
-              'Automatically sync text between your PC clipboard (when AXIOM is focused) and your Android phone.',
-              s.clipboardSync
-            )}
-            ${this._renderToggle(
-              'wifiAutoTune',
-              'Auto-tune stream for Wi-Fi',
-              'Automatically use lower resolution and bitrate on Wi-Fi for smoother latency (ignored when Custom preset is selected).',
-              s.wifiAutoTune
-            )}
-            ${this._renderToggle(
-              'autoReconnectWireless',
-              'Auto-reconnect paired Wi-Fi devices',
-              'Automatically retry with backoff (up to 30s) if a wireless session drops unexpectedly.',
-              s.autoReconnectWireless
-            )}
-            ${this._renderToggle(
-              'disableTcpipOnDisconnect',
-              'Disable Wi-Fi ADB on disconnect (USB TCP/IP)',
-              'Runs adb usb when disconnecting a session started via USB TCP/IP to turn port 5555 back off.',
-              s.disableTcpipOnDisconnect
-            )}
-            <div class="field" style="margin-top: 14px;">
-              <label class="field-label" for="set-push-folder">Default destination folder on phone</label>
+            <h3 class="settings-heading">Clipboard & Wi-Fi</h3>
+            <div class="settings-card">
+              ${this._renderToggle(
+                'clipboardSync',
+                'Clipboard sync',
+                'Two-way sync between PC and phone',
+                s.clipboardSync
+              )}
+              ${this._renderToggle(
+                'wifiAutoTune',
+                'Auto-tune for Wi-Fi',
+                'Lower bitrate/size on Wi-Fi unless Custom',
+                s.wifiAutoTune
+              )}
+              ${this._renderToggle(
+                'autoReconnectWireless',
+                'Auto-reconnect Wi-Fi',
+                'Retry automatically if Wi-Fi drops',
+                s.autoReconnectWireless
+              )}
+              ${this._renderToggle(
+                'disableTcpipOnDisconnect',
+                'Turn off TCP/IP on disconnect',
+                'Runs adb usb after USB wireless sessions',
+                s.disableTcpipOnDisconnect
+              )}
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3 class="settings-heading">Drag & drop destination</h3>
+            <div class="settings-card settings-card-pad">
               <div class="field-inline">
-                <input id="set-push-folder" class="input" type="text" value="${this._escapeAttr(
+                <input id="set-push-folder" class="input input-sm" type="text" value="${this._escapeAttr(
                   s.pushFolder
-                )}" placeholder="/sdcard/Download" />
-                <button type="button" class="btn btn-secondary" id="save-push-folder">Save</button>
+                )}" placeholder="/sdcard/Download" aria-label="Destination folder on phone" />
+                <button type="button" class="btn btn-secondary btn-sm" id="save-push-folder">Save</button>
               </div>
-              <p class="field-hint">Files and folders dragged onto AXIOM are copied here.</p>
+              <p class="field-hint" style="margin-top:6px;">Files dragged onto the phone are copied here.</p>
             </div>
           </section>
         `;
@@ -269,19 +294,24 @@
         body.innerHTML = `
           <section class="settings-section">
             <div class="about-hero">
+              <img class="about-logo" src="./assets/logo-cutout.png" alt="AXIOM" />
               <div class="about-wordmark">AXIOM <span class="badge-muted">v1.0.0</span></div>
-              <p class="about-tagline">Mirror and control your Android phone from your desktop over USB or Wi-Fi.</p>
-              <p class="about-credit">Built by <strong>LONERXONE</strong> · Open source under Apache License 2.0.</p>
+              <p class="about-tagline">Mirror and control Android over USB or Wi-Fi.</p>
+              <p class="about-credit">by <strong>LONERXONE</strong> · Apache 2.0</p>
             </div>
-            <div class="about-actions">
-              <button type="button" class="btn btn-secondary" data-action="open-onboarding">Open 3-step setup guide</button>
-            </div>
+            <button type="button" class="btn btn-secondary btn-block" data-action="open-onboarding">
+              Open 3-step setup guide
+            </button>
             <div class="about-meta">
-              <p><strong>Security:</strong> Sandboxed renderer, strict context isolation, zero remote content, bundled platform-tools.</p>
-              <p><strong>Third-party licenses:</strong> Included in <code>/third_party</code> alongside this installation.</p>
+              <p><strong>Security:</strong> Sandboxed renderer, context isolation, zero remote content, bundled platform-tools.</p>
+              <p><strong>Licenses:</strong> Third-party notices included in <code>/third_party</code>.</p>
             </div>
           </section>
         `;
+      }
+
+      if (savedScrollTop > 0) {
+        body.scrollTop = savedScrollTop;
       }
 
       this._wireEvents();
@@ -315,7 +345,7 @@
         btn.addEventListener('click', () => {
           this.activeTab = btn.dataset.tab;
           this.recordingAction = null;
-          this.render();
+          this.render({ preserveScroll: false });
         });
       });
 
@@ -325,7 +355,7 @@
           const updated = await window.axiom.resetSettings();
           this.settings = updated;
           this.onSettingsUpdated(updated);
-          this.render();
+          this.render({ preserveScroll: true });
           this.onToast('Settings reset to defaults', 'info');
         });
       }
@@ -340,7 +370,7 @@
 
       this.modalEl.querySelectorAll('input[name="preset"]').forEach((radio) => {
         radio.addEventListener('change', () => {
-          this._patch({ preset: radio.value });
+          this._patch({ preset: radio.value }, { rerender: true });
         });
       });
 
@@ -348,27 +378,31 @@
       const maxFpsEl = this.modalEl.querySelector('#set-max-fps');
       const bitrateEl = this.modalEl.querySelector('#set-bitrate');
       const onCustomChange = () => {
-        this._patch({
-          preset: 'custom',
-          maxSize: Number(maxSizeEl.value) || 0,
-          maxFps: Number(maxFpsEl.value) || 60,
-          bitrateMbps: Number(bitrateEl.value) || 8,
-        });
+        this._patch(
+          {
+            preset: 'custom',
+            maxSize: Number(maxSizeEl.value) || 0,
+            maxFps: Number(maxFpsEl.value) || 60,
+            bitrateMbps: Number(bitrateEl.value) || 8,
+          },
+          { rerender: false }
+        );
       };
       if (maxSizeEl) maxSizeEl.addEventListener('change', onCustomChange);
       if (maxFpsEl) maxFpsEl.addEventListener('change', onCustomChange);
       if (bitrateEl) bitrateEl.addEventListener('change', onCustomChange);
 
+      // Update toggle switches in-place (zero DOM teardown -> zero scroll jump!)
       this.modalEl.querySelectorAll('input[data-toggle]').forEach((input) => {
         input.addEventListener('change', () => {
-          this._patch({ [input.dataset.toggle]: input.checked });
+          this._patch({ [input.dataset.toggle]: input.checked }, { rerender: false });
         });
       });
 
       this.modalEl.querySelectorAll('[data-record]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.recordingAction = btn.dataset.record;
-          this.render();
+          this.render({ preserveScroll: true });
         });
       });
 
@@ -381,7 +415,7 @@
             this.onToast('Phone folder path must start with /', 'error');
             return;
           }
-          await this._patch({ pushFolder: val });
+          await this._patch({ pushFolder: val }, { rerender: false });
           this.onToast(`Destination set to ${val}`, 'success');
         });
       }

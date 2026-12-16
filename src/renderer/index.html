@@ -133,6 +133,12 @@
             <!-- In-Phone Notifications / Toasts (anchored cleanly inside phone screen) -->
             <div id="toast-container" class="toast-container" aria-live="polite"></div>
           </div>
+
+          <!-- In-Phone Modals (centered strictly inside phone cutout, never spilling into transparent gutter) -->
+          <div id="settings-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
+          <div id="onboarding-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
+          <div id="wireless-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
+          <div id="apk-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
         </main>
 
         <!-- Transparent Side Gutter: Hovering AXIOM Logo + Spring Floating Bubbles -->
@@ -304,12 +310,6 @@
         </aside>
       </div>
     </div>
-
-    <!-- Modals -->
-    <div id="settings-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
-    <div id="onboarding-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
-    <div id="wireless-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
-    <div id="apk-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
 
     <script src="./decoder.js"></script>
     <script src="./input.js"></script>

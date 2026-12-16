@@ -11,6 +11,7 @@ const {
   clipboard,
   dialog,
   nativeImage,
+  nativeTheme,
   screen,
   systemPreferences,
 } = require('electron');
@@ -262,6 +263,9 @@ function applyWindowLayout(patch = {}) {
         },
         false
       );
+      if (transparencySupported && process.platform === 'win32') {
+        mainWindow.setBackgroundColor('#00000000');
+      }
     }
   }
 
@@ -405,9 +409,9 @@ function createWindow() {
 
   transparencySupported = detectTransparencySupport();
 
-  // On Windows, thickFrame: false + resizable: false + frame: false + transparent: true
-  // prevents DWM from painting a ghost white "AXIOM" caption bar or lighter corner frame
-  // during setBounds() while still allowing exact programmatic setBounds() resizing.
+  // On Windows, thickFrame: false + resizable: false + frame: false + transparent: true +
+  // backgroundMaterial: 'none' + Menu.setApplicationMenu(null) prevents DWM from painting
+  // a ghost white "AXIOM" caption bar or lighter frame during setBounds()/blur/focus.
   const buildWindowOpts = (useTransparent) => ({
     x: initialBounds.x,
     y: initialBounds.y,
@@ -417,6 +421,7 @@ function createWindow() {
     minHeight: 240,
     transparent: useTransparent,
     backgroundColor: useTransparent ? '#00000000' : '#000000',
+    backgroundMaterial: 'none',
     hasShadow: false,
     roundedCorners: false,
     title: 'AXIOM',
@@ -426,7 +431,6 @@ function createWindow() {
     resizable: false,
     maximizable: false,
     skipTaskbar: false,
-    autoHideMenuBar: true,
     alwaysOnTop: Boolean(settings.alwaysOnTop),
     show: false,
     webPreferences: {
@@ -454,7 +458,7 @@ function createWindow() {
     }
   }
 
-  mainWindow.setMenuBarVisibility(false);
+  mainWindow.removeMenu();
 
   // Strict navigation lockdown: zero remote content
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -478,16 +482,32 @@ function createWindow() {
     });
   });
 
-  mainWindow.on('show', () => refreshTrayMenu());
+  mainWindow.on('show', () => {
+    if (transparencySupported && process.platform === 'win32') {
+      mainWindow.setBackgroundColor('#00000000');
+    }
+    refreshTrayMenu();
+  });
   mainWindow.on('hide', () => refreshTrayMenu());
   mainWindow.on('minimize', () => refreshTrayMenu());
-  mainWindow.on('restore', () => refreshTrayMenu());
+  mainWindow.on('restore', () => {
+    if (transparencySupported && process.platform === 'win32') {
+      mainWindow.setBackgroundColor('#00000000');
+    }
+    refreshTrayMenu();
+  });
 
   mainWindow.on('focus', () => {
+    if (transparencySupported && process.platform === 'win32') {
+      mainWindow.setBackgroundColor('#00000000');
+    }
     if (clipboardSync) clipboardSync.setWindowFocused(true);
   });
 
   mainWindow.on('blur', () => {
+    if (transparencySupported && process.platform === 'win32') {
+      mainWindow.setBackgroundColor('#00000000');
+    }
     if (clipboardSync) clipboardSync.setWindowFocused(false);
   });
 
@@ -1193,6 +1213,8 @@ function registerServicesAndIpc() {
 }
 
 app.whenReady().then(() => {
+  nativeTheme.themeSource = 'dark';
+  Menu.setApplicationMenu(null);
   registerServicesAndIpc();
   createWindow();
   createTray();

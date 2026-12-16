@@ -1017,7 +1017,23 @@ test('UI5: Bubbles have aria-labels, visible labels, fixed group order, gear Set
   assert.match(css, /#mirror-canvas[\s\S]*border-bottom-left-radius/);
   assert.match(css, /\.phone-cutout[\s\S]*clip-path:\s*inset\(0 round var\(--radius-phone\)\)/);
 
-  // Toasts live inside #phone-cutout (never overflowing off phone into desktop)
+  // Toasts and modals live inside #phone-cutout (never overflowing off phone into desktop)
   const phoneMainMatch = html.match(/<main id="phone-cutout"[\s\S]*?<\/main>/);
   assert.ok(phoneMainMatch && phoneMainMatch[0].includes('id="toast-container"'));
+  assert.ok(phoneMainMatch && phoneMainMatch[0].includes('id="settings-modal"'));
+
+  // Dark scrollbars + color-scheme: dark (eliminates bright white default Windows scrollbars)
+  assert.match(css, /color-scheme:\s*dark/);
+  assert.match(css, /::-webkit-scrollbar-thumb/);
+
+  // Settings view updates toggles in-place (no scroll jump) and preserves scrollTop on re-render
+  const settingsViewJs = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
+  assert.match(settingsViewJs, /savedScrollTop/);
+  assert.match(settingsViewJs, /rerender:\s*false/);
+
+  // Main process disables menu bar & enforces dark theme + transparent material on Windows
+  const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(mainJs, /nativeTheme\.themeSource\s*=\s*'dark'/);
+  assert.match(mainJs, /Menu\.setApplicationMenu\(null\)/);
+  assert.match(mainJs, /backgroundMaterial:\s*'none'/);
 });
