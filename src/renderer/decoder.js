@@ -173,7 +173,9 @@
   class AxiomVideoDecoder {
     constructor(canvas, callbacks = {}) {
       this.canvas = canvas;
-      this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      // Avoid `desynchronized: true` because Chromium promotes desynchronized canvases to an
+      // unclipped OS swapchain overlay that punches square corners through CSS border-radius.
+      this.ctx = canvas.getContext('2d', { alpha: false });
       this.onResize = callbacks.onResize || (() => {});
       this.onStats = callbacks.onStats || (() => {});
       this.onError = callbacks.onError || (() => {});

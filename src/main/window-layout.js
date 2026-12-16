@@ -20,7 +20,7 @@ const MIN_SCALE = 0.65;
 const MAX_SCALE = 1.8;
 
 const GUTTER_COLLAPSED_W = 50; // 8px gap + 36px hovering logo + 6px outer breathing room
-const GUTTER_EXPANDED_W = 204; // 8px gap + 36px logo + 7px gap + 65px 2-col bubbles + 88px label room
+const GUTTER_EXPANDED_W = 214; // 8px gap + 36px logo + 7px gap + 65px 2-col bubbles + 98px label room (clears col 2)
 const FILES_PANEL_W = 296;     // 8px gap + 288px files panel
 
 function clampScale(scale) {

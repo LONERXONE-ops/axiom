@@ -1010,4 +1010,14 @@ test('UI5: Bubbles have aria-labels, visible labels, fixed group order, gear Set
   // Hover AND keyboard focus reveal labels, and page/body stay transparent
   assert.match(css, /\.bubble-btn:focus-visible \.bubble-label/);
   assert.match(css, /background:\s*transparent\s*!important/);
+
+  // Bottom phone corners: canvas is clipped cleanly (no desynchronized swapchain bleed)
+  const decoderJs = fs.readFileSync(path.join(__dirname, '../src/renderer/decoder.js'), 'utf8');
+  assert.match(decoderJs, /getContext\('2d',\s*\{\s*alpha:\s*false\s*\}\)/);
+  assert.match(css, /#mirror-canvas[\s\S]*border-bottom-left-radius/);
+  assert.match(css, /\.phone-cutout[\s\S]*clip-path:\s*inset\(0 round var\(--radius-phone\)\)/);
+
+  // Toasts live inside #phone-cutout (never overflowing off phone into desktop)
+  const phoneMainMatch = html.match(/<main id="phone-cutout"[\s\S]*?<\/main>/);
+  assert.ok(phoneMainMatch && phoneMainMatch[0].includes('id="toast-container"'));
 });

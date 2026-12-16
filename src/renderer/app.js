@@ -103,11 +103,19 @@
   let scalePillTimer = null;
 
   function showToast(message, kind = 'info') {
+    if (!message) return;
+    // Keep toast stack clean and compact inside the phone screen (max 2 visible)
+    while (el.toastContainer.children.length >= 2) {
+      el.toastContainer.firstElementChild.remove();
+    }
     const toast = document.createElement('div');
     toast.className = `toast is-${kind}`;
     toast.textContent = message;
     el.toastContainer.appendChild(toast);
-    setTimeout(() => toast.remove(), 3400);
+    setTimeout(() => {
+      toast.classList.add('is-leaving');
+      setTimeout(() => toast.remove(), 180);
+    }, 2800);
   }
 
   function isAnyModalOpen() {
@@ -723,11 +731,8 @@
     const res = await window.axiom.setDisplayPower(nextOn);
     if (!res.ok && res.error) {
       showToast(res.error, 'error');
-    } else if (res.ok) {
-      showToast(
-        nextOn ? 'Phone screen turned on' : 'Phone screen off — keep controlling here',
-        'info'
-      );
+    } else if (res.ok && nextOn) {
+      showToast('Phone screen on', 'info');
     }
   }
 

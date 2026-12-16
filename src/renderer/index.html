@@ -40,10 +40,13 @@
               <span id="scale-pill-text">100%</span>
             </div>
 
-            <!-- Screen-off Indicator Pill (M4) -->
-            <div id="screen-off-banner" class="stage-pill" hidden>
+            <!-- Screen-off Indicator Pill (M4 — whisper-slim in status bar zone) -->
+            <div id="screen-off-banner" class="stage-pill stage-pill-screenoff" hidden>
+              <svg class="pill-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M12.6 9.8A5 5 0 0 1 6.2 3.4a5.1 5.1 0 1 0 6.4 6.4Z" />
+              </svg>
               <span>Screen off</span>
-              <button type="button" id="btn-wake-screen" class="btn btn-primary btn-xs">Wake</button>
+              <button type="button" id="btn-wake-screen" class="pill-action-btn">Wake</button>
             </div>
 
             <!-- Poor Wi-Fi Connection Quality Hint Pill (Part 2C) -->
@@ -127,6 +130,8 @@
                 <p id="drop-target-label" class="drop-sub">/sdcard/Download</p>
               </div>
             </div>
+            <!-- In-Phone Notifications / Toasts (anchored cleanly inside phone screen) -->
+            <div id="toast-container" class="toast-container" aria-live="polite"></div>
           </div>
         </main>
 
@@ -298,8 +303,6 @@
           <div id="transfers-tray" class="transfers-tray" hidden aria-live="polite"></div>
         </aside>
       </div>
-
-      <div id="toast-container" class="toast-container" aria-live="polite"></div>
     </div>
 
     <!-- Modals -->
