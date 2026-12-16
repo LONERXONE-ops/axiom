@@ -83,6 +83,10 @@ contextBridge.exposeInMainWorld('axiom', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   resetSettings: () => ipcRenderer.invoke('settings:reset'),
+  toggleSettingsWindow: () => ipcRenderer.invoke('settings:toggle-window'),
+  openSettingsWindow: () => ipcRenderer.invoke('settings:open-window'),
+  closeSettingsWindow: () => ipcRenderer.invoke('settings:close-window'),
+  openOnboardingFromSettings: () => ipcRenderer.send('settings:open-onboarding'),
 
   // Events from main process
   onDevicesChanged: (cb) => subscribe('devices:changed', cb),
@@ -99,4 +103,8 @@ contextBridge.exposeInMainWorld('axiom', {
   onWirelessState: (cb) => subscribe('wireless:state-changed', cb),
   onWindowState: (cb) => subscribe('window:state-changed', cb),
   onLayoutChanged: (cb) => subscribe('window:layout-changed', cb),
+  onSettingsOpenChanged: (cb) => subscribe('settings:open-changed', cb),
+  onSettingsChanged: (cb) => subscribe('settings:changed', cb),
+  onSettingsSync: (cb) => subscribe('settings:sync', cb),
+  onOpenOnboarding: (cb) => subscribe('app:open-onboarding', cb),
 });

@@ -124,6 +124,58 @@ function chooseSettingsSide({
 }
 
 /**
+ * Computes exact screen bounds for the dedicated floating Settings side window
+ * positioned beside the fixed phone rect — allowing Settings to open and close
+ * without EVER resizing or moving the main phone BrowserWindow (zero jump!).
+ */
+function computeSettingsWindowBounds({
+  phoneX,
+  phoneY,
+  phoneW,
+  phoneH,
+  gutterSide = 'right',
+  gutterW = GUTTER_COLLAPSED_W,
+  filesW = 0,
+  workArea = { x: 0, y: 0, width: 1440, height: 900 },
+}) {
+  const panelW = SETTINGS_PANEL_W - 8; // 288px panel
+  const gap = 8;
+  const gutterTotalW = gutterW + filesW;
+  const side = chooseSettingsSide({
+    phoneX,
+    phoneW,
+    gutterSide,
+    gutterTotalW,
+    workArea,
+  });
+
+  let rawX;
+  if (side === 'left') {
+    rawX =
+      gutterSide === 'left'
+        ? phoneX - gutterTotalW - gap - panelW
+        : phoneX - gap - panelW;
+  } else {
+    rawX =
+      gutterSide === 'right'
+        ? phoneX + phoneW + gutterTotalW + gap
+        : phoneX + phoneW + gap;
+  }
+
+  const minX = workArea.x + WINDOW_PAD;
+  const maxX = Math.max(minX, workArea.x + workArea.width - panelW - WINDOW_PAD);
+  const x = Math.round(Math.max(minX, Math.min(maxX, rawX)));
+
+  const maxH = Math.max(320, workArea.height - 2 * WINDOW_PAD);
+  const height = Math.round(Math.min(maxH, Math.max(360, phoneH)));
+  const minY = workArea.y + WINDOW_PAD;
+  const maxY = Math.max(minY, workArea.y + workArea.height - height - WINDOW_PAD);
+  const y = Math.round(Math.max(minY, Math.min(maxY, phoneY)));
+
+  return { x, y, width: panelW, height, side };
+}
+
+/**
  * Computes exact BrowserWindow bounds around a FIXED phone rect (phoneX, phoneY, phoneW, phoneH).
  * Guarantees that the phone's on-screen coordinates remain pixel-identical regardless of
  * bubblesOpen, filesOpen, settingsOpen, or left/right flips.
@@ -289,6 +341,7 @@ module.exports = {
   computePhoneDimensions,
   chooseGutterSide,
   chooseSettingsSide,
+  computeSettingsWindowBounds,
   computeWindowBoundsForPhone,
   extractPhoneOriginFromWindowBounds,
   validatePhonePositionOnDisplays,

@@ -30,12 +30,14 @@ const {
   GUTTER_COLLAPSED_W,
   clampScale,
   computePhoneDimensions,
+  computeSettingsWindowBounds,
   computeWindowBoundsForPhone,
   extractPhoneOriginFromWindowBounds,
   validatePhonePositionOnDisplays,
 } = require('./window-layout');
 
 let mainWindow = null;
+let settingsWindow = null;
 let tray = null;
 let settingsStore = null;
 let adbManager = null;
@@ -172,13 +174,154 @@ function clampPhoneOriginToWorkArea(phoneX, phoneY, phoneW, phoneH, workArea) {
   };
 }
 
-function flushTransparentFrame() {
-  if (transparencySupported && process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+function flushTransparentFrame(win = mainWindow) {
+  if (transparencySupported && process.platform === 'win32' && win && !win.isDestroyed()) {
     // Forces Windows 11 DWM WS_EX_LAYERED redraw to clear any stale non-client paint
     // across setBounds(), focus/blur, and alwaysOnTop transitions (0 white pixels verified).
-    mainWindow.setOpacity(0.999);
-    mainWindow.setOpacity(1);
+    win.setOpacity(0.999);
+    win.setOpacity(1);
   }
+}
+
+function isSettingsWindowVisible() {
+  return Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible());
+}
+
+function positionSettingsWindow() {
+  if (!settingsWindow || settingsWindow.isDestroyed()) return null;
+  const workArea = getCurrentDisplayWorkArea();
+  const bounds = computeSettingsWindowBounds({
+    phoneX: layoutState.phoneX,
+    phoneY: layoutState.phoneY,
+    phoneW: layoutState.phoneW,
+    phoneH: layoutState.phoneH,
+    gutterSide: layoutState.gutterSide,
+    gutterW: layoutState.gutterW,
+    filesW: layoutState.filesW,
+    workArea,
+  });
+  const cur = settingsWindow.getBounds();
+  if (
+    cur.x !== bounds.x ||
+    cur.y !== bounds.y ||
+    cur.width !== bounds.width ||
+    cur.height !== bounds.height
+  ) {
+    settingsWindow.setBounds(
+      { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+      false
+    );
+    flushTransparentFrame(settingsWindow);
+  }
+  return bounds;
+}
+
+function createSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow;
+  const settings = settingsStore ? settingsStore.getAll() : { alwaysOnTop: false };
+  const workArea = getCurrentDisplayWorkArea();
+  const bounds = computeSettingsWindowBounds({
+    phoneX: layoutState.phoneX,
+    phoneY: layoutState.phoneY,
+    phoneW: layoutState.phoneW,
+    phoneH: layoutState.phoneH,
+    gutterSide: layoutState.gutterSide,
+    gutterW: layoutState.gutterW,
+    filesW: layoutState.filesW,
+    workArea,
+  });
+
+  const opts = (useTransparent) => ({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    minWidth: 260,
+    minHeight: 360,
+    transparent: useTransparent,
+    backgroundColor: useTransparent ? '#00000000' : '#000000',
+    backgroundMaterial: 'none',
+    hasShadow: false,
+    roundedCorners: false,
+    title: 'AXIOM Settings',
+    icon: getAppIcon(),
+    frame: false,
+    thickFrame: false,
+    resizable: true,
+    maximizable: false,
+    minimizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: Boolean(settings.alwaysOnTop),
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+    },
+  });
+
+  try {
+    settingsWindow = new BrowserWindow(opts(transparencySupported));
+  } catch (_) {
+    settingsWindow = new BrowserWindow(opts(false));
+  }
+
+  settingsWindow.removeMenu();
+  settingsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  settingsWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('file://')) event.preventDefault();
+  });
+  settingsWindow.loadFile(path.join(__dirname, '../renderer/settings-window.html'));
+
+  settingsWindow.on('show', () => flushTransparentFrame(settingsWindow));
+  settingsWindow.on('focus', () => flushTransparentFrame(settingsWindow));
+  settingsWindow.on('blur', () => flushTransparentFrame(settingsWindow));
+  settingsWindow.on('closed', () => {
+    settingsWindow = null;
+    sendToRenderer('settings:open-changed', { open: false });
+  });
+
+  return settingsWindow;
+}
+
+function openSettingsWindow() {
+  const win = createSettingsWindow();
+  if (!win || win.isDestroyed()) return { ok: false, open: false };
+  positionSettingsWindow();
+  const current = settingsStore ? settingsStore.getAll() : {};
+  if (win.webContents && !win.webContents.isLoading()) {
+    win.webContents.send('settings:sync', current);
+  } else if (win.webContents) {
+    win.webContents.once('did-finish-load', () => {
+      if (settingsWindow && !settingsWindow.isDestroyed()) {
+        settingsWindow.webContents.send('settings:sync', settingsStore.getAll());
+      }
+    });
+  }
+  win.show();
+  win.focus();
+  flushTransparentFrame(win);
+  sendToRenderer('settings:open-changed', { open: true });
+  return { ok: true, open: true };
+}
+
+function closeSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) {
+    settingsWindow.hide();
+  }
+  sendToRenderer('settings:open-changed', { open: false });
+  return { ok: true, open: false };
+}
+
+function toggleSettingsWindow() {
+  if (isSettingsWindowVisible()) {
+    return closeSettingsWindow();
+  }
+  return openSettingsWindow();
 }
 
 function getLayoutSnapshot() {
@@ -257,7 +400,7 @@ function applyWindowLayout(patch = {}) {
     phoneH: layoutState.phoneH,
     bubblesOpen: layoutState.bubblesOpen,
     filesOpen: layoutState.filesOpen,
-    settingsOpen: layoutState.settingsOpen,
+    settingsOpen: false, // Settings runs in its own sibling BrowserWindow so mainWindow never shifts X!
     currentSide: layoutState.gutterSide,
     workArea,
   });
@@ -290,6 +433,11 @@ function applyWindowLayout(patch = {}) {
       );
       flushTransparentFrame();
     }
+  }
+
+  // Keep dedicated floating Settings window aligned whenever phone scales/rotates/flips
+  if (isSettingsWindowVisible()) {
+    positionSettingsWindow();
   }
 
   if (patch.persistScale && settingsStore) {
@@ -515,8 +663,14 @@ function createWindow() {
     flushTransparentFrame();
     refreshTrayMenu();
   });
-  mainWindow.on('hide', () => refreshTrayMenu());
-  mainWindow.on('minimize', () => refreshTrayMenu());
+  mainWindow.on('hide', () => {
+    closeSettingsWindow();
+    refreshTrayMenu();
+  });
+  mainWindow.on('minimize', () => {
+    closeSettingsWindow();
+    refreshTrayMenu();
+  });
   mainWindow.on('restore', () => {
     flushTransparentFrame();
     refreshTrayMenu();
@@ -547,6 +701,10 @@ function createWindow() {
   });
 
   mainWindow.on('closed', () => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.destroy();
+      settingsWindow = null;
+    }
     mainWindow = null;
     refreshTrayMenu();
   });
@@ -828,6 +986,10 @@ function registerServicesAndIpc() {
       mainWindow.setAlwaysOnTop(next);
       flushTransparentFrame();
     }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.setAlwaysOnTop(next);
+      if (settingsWindow.isVisible()) flushTransparentFrame(settingsWindow);
+    }
     settingsStore.update({ alwaysOnTop: next });
     sendToRenderer('window:state-changed', {
       fullscreen: mainWindow ? mainWindow.isFullScreen() : false,
@@ -866,20 +1028,34 @@ function registerServicesAndIpc() {
     if (mainWindow.isFullScreen() || mainWindow.isMaximized()) return;
     const cursor = screen.getCursorScreenPoint();
     const bounds = mainWindow.getBounds();
+    const setBounds = isSettingsWindowVisible() ? settingsWindow.getBounds() : null;
     windowDragState = {
       startCursorX: cursor.x,
       startCursorY: cursor.y,
       startWinX: bounds.x,
       startWinY: bounds.y,
+      startSetX: setBounds ? setBounds.x : null,
+      startSetY: setBounds ? setBounds.y : null,
     };
   });
 
   ipcMain.on('window:drag-move', () => {
     if (!windowDragState || !mainWindow || mainWindow.isDestroyed()) return;
     const cursor = screen.getCursorScreenPoint();
-    const nextX = windowDragState.startWinX + (cursor.x - windowDragState.startCursorX);
-    const nextY = windowDragState.startWinY + (cursor.y - windowDragState.startCursorY);
-    mainWindow.setPosition(Math.round(nextX), Math.round(nextY), false);
+    const dx = cursor.x - windowDragState.startCursorX;
+    const dy = cursor.y - windowDragState.startCursorY;
+    mainWindow.setPosition(
+      Math.round(windowDragState.startWinX + dx),
+      Math.round(windowDragState.startWinY + dy),
+      false
+    );
+    if (windowDragState.startSetX !== null && isSettingsWindowVisible()) {
+      settingsWindow.setPosition(
+        Math.round(windowDragState.startSetX + dx),
+        Math.round(windowDragState.startSetY + dy),
+        false
+      );
+    }
   });
 
   ipcMain.on('window:drag-end', () => {
@@ -1209,11 +1385,27 @@ function registerServicesAndIpc() {
 
   // Settings
   ipcMain.handle('settings:get', () => settingsStore.getAll());
+  ipcMain.handle('settings:toggle-window', () => toggleSettingsWindow());
+  ipcMain.handle('settings:open-window', () => openSettingsWindow());
+  ipcMain.handle('settings:close-window', () => closeSettingsWindow());
+  ipcMain.on('settings:open-onboarding', () => {
+    closeSettingsWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.focus();
+    }
+    sendToRenderer('app:open-onboarding', {});
+  });
 
   ipcMain.handle('settings:update', (_event, patch) => {
     const updated = settingsStore.update(patch || {});
-    if (mainWindow && !mainWindow.isDestroyed() && patch && 'alwaysOnTop' in patch) {
-      mainWindow.setAlwaysOnTop(updated.alwaysOnTop);
+    if (patch && 'alwaysOnTop' in patch) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setAlwaysOnTop(updated.alwaysOnTop);
+        flushTransparentFrame();
+      }
+      if (settingsWindow && !settingsWindow.isDestroyed()) {
+        settingsWindow.setAlwaysOnTop(updated.alwaysOnTop);
+      }
     }
     if (patch && 'clipboardSync' in patch) {
       clipboardSync.setEnabled(updated.clipboardSync);
@@ -1221,6 +1413,7 @@ function registerServicesAndIpc() {
     if (patch && 'screenOffOnConnect' in patch && controlChannel.isConnected) {
       controlChannel.setDisplayPower(!updated.screenOffOnConnect);
     }
+    sendToRenderer('settings:changed', updated);
     return updated;
   });
 
@@ -1228,8 +1421,13 @@ function registerServicesAndIpc() {
     const updated = settingsStore.reset();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setAlwaysOnTop(updated.alwaysOnTop);
+      flushTransparentFrame();
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.setAlwaysOnTop(updated.alwaysOnTop);
     }
     clipboardSync.setEnabled(updated.clipboardSync);
+    sendToRenderer('settings:changed', updated);
     return updated;
   });
 }
@@ -1239,6 +1437,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   registerServicesAndIpc();
   createWindow();
+  createSettingsWindow(); // Pre-warm hidden floating Settings side window for instant 0ms open
   createTray();
 
   adbManager.ensureServer().catch(() => {});
@@ -1262,6 +1461,10 @@ app.on('before-quit', (event) => {
 
   (async () => {
     try {
+      if (settingsWindow && !settingsWindow.isDestroyed()) {
+        settingsWindow.destroy();
+        settingsWindow = null;
+      }
       if (tray && !tray.isDestroyed()) {
         tray.destroy();
         tray = null;

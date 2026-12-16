@@ -51,6 +51,7 @@ const {
   FILES_PANEL_W,
   SETTINGS_PANEL_W,
   computePhoneDimensions,
+  computeSettingsWindowBounds,
   computeWindowBoundsForPhone,
   extractPhoneOriginFromWindowBounds,
   validatePhonePositionOnDisplays,
@@ -908,6 +909,35 @@ test('UI1/UI2/UI3/UI6/UI7: Layout math keeps phone pixel-identical across bubble
     { phoneX: 40, phoneY }
   );
 
+  // Case A3: Dedicated floating Settings sibling window sits pixel-exact beside phone without touching mainWindow
+  const setWinLeft = computeSettingsWindowBounds({
+    phoneX,
+    phoneY,
+    phoneW: dims.phoneW,
+    phoneH: dims.phoneH,
+    gutterSide: 'right',
+    gutterW: GUTTER_COLLAPSED_W,
+    filesW: 0,
+    workArea,
+  });
+  assert.equal(setWinLeft.side, 'left');
+  assert.equal(setWinLeft.x, phoneX - 8 - (SETTINGS_PANEL_W - 8));
+  assert.equal(setWinLeft.y, phoneY);
+  assert.equal(setWinLeft.height, dims.phoneH);
+
+  const setWinNearLeft = computeSettingsWindowBounds({
+    phoneX: 40,
+    phoneY,
+    phoneW: dims.phoneW,
+    phoneH: dims.phoneH,
+    gutterSide: 'right',
+    gutterW: GUTTER_COLLAPSED_W,
+    filesW: 0,
+    workArea,
+  });
+  assert.equal(setWinNearLeft.side, 'right');
+  assert.ok(setWinNearLeft.x >= 40 + dims.phoneW);
+
   // Case B: Phone parked near right edge — opening bubbles flips gutter to 'left' WITHOUT moving the phone!
   const nearRightPhoneX = workArea.width - dims.phoneW - GUTTER_COLLAPSED_W - WINDOW_PAD - 10;
   const edgeCollapsed = computeWindowBoundsForPhone({
@@ -1058,14 +1088,17 @@ test('UI5: Bubbles have aria-labels, visible labels, fixed group order, gear Set
   assert.match(css, /#mirror-canvas[\s\S]*border-bottom-left-radius/);
   assert.match(css, /\.phone-cutout[\s\S]*clip-path:\s*inset\(0 round var\(--radius-phone\)\)/);
 
-  // Toasts live inside #phone-cutout; Settings is a side panel beside phone; bezel has icon-only wake & Wi-Fi/USB
+  // Toasts live inside #phone-cutout; Settings runs in dedicated sibling settings-window.html; bezel has icon-only wake & Wi-Fi/USB
   const phoneMainMatch = html.match(/<main id="phone-cutout"[\s\S]*?<\/main>/);
   assert.ok(phoneMainMatch && phoneMainMatch[0].includes('id="toast-container"'));
   assert.ok(phoneMainMatch && phoneMainMatch[0].includes('id="bezel-screen-off-btn"'));
   assert.ok(phoneMainMatch && phoneMainMatch[0].includes('id="conn-icon-wifi"'));
   assert.ok(phoneMainMatch && phoneMainMatch[0].includes('id="conn-icon-usb"'));
   assert.ok(!html.includes('id="screen-off-banner"'), 'Bulky in-screen screen-off overlay should be replaced by bezel icon');
-  assert.ok(html.includes('id="settings-panel"') && !phoneMainMatch[0].includes('id="settings-panel"'));
+  assert.ok(fs.existsSync(path.join(__dirname, '../src/renderer/settings-window.html')));
+  const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  assert.match(appJs, /connIconWifi\.toggleAttribute\('hidden'/);
+  assert.match(css, /\.bubble-btn\.is-active:hover/);
 
   // Dark scrollbars + color-scheme: dark (eliminates bright white default Windows scrollbars)
   assert.match(css, /color-scheme:\s*dark/);

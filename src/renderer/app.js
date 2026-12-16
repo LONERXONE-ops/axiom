@@ -76,6 +76,7 @@
       screenHeight: 0,
     },
     bubblesOpen: false,
+    settingsOpen: false,
     gutterSide: 'right',
     transparent: true,
     phoneScale: 1.0,
@@ -469,60 +470,32 @@
 
   const origSetFilesOpen = filesPanel.setOpen.bind(filesPanel);
   filesPanel.setOpen = (open) => {
-    if (open && settingsView.isOpen()) {
-      settingsView.close();
+    if (open && state.settingsOpen) {
+      window.axiom.closeSettingsWindow();
     }
     origSetFilesOpen(open);
     syncWindowLayout();
   };
 
-  const settingsView = new window.AxiomSettingsView.AxiomSettingsView(el.settingsPanel, {
-    onSettingsUpdated: (updated) => applySettings(updated),
-    onOpenOnboarding: () => onboarding.open(),
-    onOpenChanged: async (isOpen) => {
-      document.querySelectorAll('[data-bubble="settings"]').forEach((btn) => {
-        btn.classList.toggle('is-active', isOpen);
-        btn.setAttribute('aria-pressed', String(isOpen));
-      });
-      if (isOpen) {
-        // Pin to stationary edge BEFORE expanding window, then reveal panel once space exists (zero jump)
-        const expectedLeft = state.gutterSide === 'right';
-        el.app.classList.toggle('anchor-right', expectedLeft);
-        const layout = await syncWindowLayout({ settingsOpen: true });
-        if (layout && layout.ok) {
-          el.app.classList.toggle('anchor-right', layout.settingsSide === 'left');
-        }
-        if (settingsView.isOpen()) {
-          settingsView.setVisualOpen(true);
-        }
+  const settingsView = {
+    isOpen: () => state.settingsOpen,
+    open: async () => {
+      if (filesPanel.isOpen()) {
+        origSetFilesOpen(false);
+        await syncWindowLayout({ filesOpen: false });
+      }
+      await window.axiom.openSettingsWindow();
+    },
+    close: async () => {
+      await window.axiom.closeSettingsWindow();
+    },
+    toggle: async () => {
+      if (state.settingsOpen) {
+        await window.axiom.closeSettingsWindow();
       } else {
-        // Panel is already hidden; pin to stationary edge while trimming empty space (zero jump)
-        const wasLeft = el.app.classList.contains('settings-left');
-        el.app.classList.toggle('anchor-right', wasLeft);
-        await syncWindowLayout({ settingsOpen: false });
-        el.app.classList.remove('anchor-right');
+        await settingsView.open();
       }
     },
-    onToast: showToast,
-  });
-
-  const origSettingsOpen = settingsView.open.bind(settingsView);
-  settingsView.open = async (s) => {
-    setClickThrough(false);
-    if (filesPanel.isOpen()) {
-      origSetFilesOpen(false);
-    }
-    // Collapse bubbles cleanly first (right edge trims) so only one edge resizes at a time
-    if (state.bubblesOpen) {
-      state.bubblesOpen = false;
-      el.app.classList.remove('is-bubbles-open');
-      el.logoFloater.setAttribute('aria-expanded', 'false');
-      el.bubblesCluster.setAttribute('aria-hidden', 'true');
-      syncBubbleTabIndex();
-      el.app.classList.toggle('anchor-right', state.gutterSide === 'left');
-      await syncWindowLayout({ bubblesOpen: false, filesOpen: false, settingsOpen: false });
-    }
-    origSettingsOpen(s);
   };
 
   const onboarding = new window.AxiomOnboarding.AxiomOnboarding(el.onboardingModal, {
@@ -568,8 +541,9 @@
 
   function updateConnectionIcon(type, quality = 'good', latencyMs = null) {
     const isWifi = type === 'wifi';
-    if (el.connIconWifi) el.connIconWifi.hidden = !isWifi;
-    if (el.connIconUsb) el.connIconUsb.hidden = isWifi;
+    // Use toggleAttribute on SVGElement (`.hidden` is HTMLElement-only and does not remove SVG hidden attr!)
+    if (el.connIconWifi) el.connIconWifi.toggleAttribute('hidden', !isWifi);
+    if (el.connIconUsb) el.connIconUsb.toggleAttribute('hidden', isWifi);
     el.phoneConnChip.classList.remove('quality-good', 'quality-fair', 'quality-poor');
     if (isWifi) {
       const q = quality === 'poor' || quality === 'fair' ? quality : 'good';
@@ -1400,11 +1374,7 @@
       } else if (action === 'wireless') {
         openWirelessModal();
       } else if (action === 'settings') {
-        if (settingsView.isOpen()) {
-          settingsView.close();
-        } else if (state.settings) {
-          settingsView.open(state.settings);
-        }
+        await settingsView.toggle();
       } else if (action === 'pin') {
         const next = !(state.settings && state.settings.alwaysOnTop);
         const res = await window.axiom.setAlwaysOnTop(next);
@@ -1550,6 +1520,22 @@
 
   window.axiom.onLayoutChanged((layout) => {
     applyLayoutSnapshot(layout);
+  });
+
+  window.axiom.onSettingsOpenChanged(({ open }) => {
+    state.settingsOpen = Boolean(open);
+    document.querySelectorAll('[data-bubble="settings"]').forEach((btn) => {
+      btn.classList.toggle('is-active', state.settingsOpen);
+      btn.setAttribute('aria-pressed', String(state.settingsOpen));
+    });
+  });
+
+  window.axiom.onSettingsChanged((updated) => {
+    if (updated) applySettings(updated);
+  });
+
+  window.axiom.onOpenOnboarding(() => {
+    onboarding.open();
   });
 
   async function boot() {

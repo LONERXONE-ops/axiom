@@ -804,6 +804,17 @@ canvas:focus-visible {
     0 0 14px rgba(255, 255, 255, 0.32);
 }
 
+.bubble-btn.is-active:hover:not(:disabled),
+.bubble-btn.is-active:focus-visible {
+  background: var(--accent-hover);
+  border-color: var(--ink-primary);
+  color: var(--ink-on-accent);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.88),
+    0 0 0 2px rgba(255, 255, 255, 0.5),
+    0 0 16px rgba(255, 255, 255, 0.38);
+}
+
 /* Hover Label Pill (always positioned AWAY from phone screen, crisp & never clipped) */
 .bubble-label {
   position: absolute;
@@ -1202,6 +1213,26 @@ canvas:focus-visible {
   width: 100%;
   height: 100%;
   min-height: 0;
+}
+
+.settings-window-body {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+.settings-panel.is-standalone {
+  display: flex;
+  width: 100vw;
+  min-width: 100vw;
+  height: 100vh;
+  margin: 0 !important;
+  border-radius: var(--radius-phone);
+  clip-path: inset(0 round var(--radius-phone));
+  pointer-events: auto;
 }
 
 /* ==========================================================================
