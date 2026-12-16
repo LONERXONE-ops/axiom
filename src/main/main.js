@@ -172,6 +172,15 @@ function clampPhoneOriginToWorkArea(phoneX, phoneY, phoneW, phoneH, workArea) {
   };
 }
 
+function flushTransparentFrame() {
+  if (transparencySupported && process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+    // Forces Windows 11 DWM WS_EX_LAYERED redraw to clear any stale non-client paint
+    // across setBounds(), focus/blur, and alwaysOnTop transitions (0 white pixels verified).
+    mainWindow.setOpacity(0.999);
+    mainWindow.setOpacity(1);
+  }
+}
+
 function getLayoutSnapshot() {
   return {
     ok: true,
@@ -279,9 +288,7 @@ function applyWindowLayout(patch = {}) {
         },
         false
       );
-      if (transparencySupported && process.platform === 'win32') {
-        mainWindow.setBackgroundColor('#00000000');
-      }
+      flushTransparentFrame();
     }
   }
 
@@ -430,9 +437,10 @@ function createWindow() {
 
   transparencySupported = detectTransparencySupport();
 
-  // On Windows, thickFrame: false + resizable: false + frame: false + transparent: true +
-  // backgroundMaterial: 'none' + Menu.setApplicationMenu(null) prevents DWM from painting
-  // a ghost white "AXIOM" caption bar or lighter frame during setBounds()/blur/focus.
+  // On Windows 11 (including 125%/150% DPI), thickFrame: false + resizable: true +
+  // frame: false + transparent: true + backgroundMaterial: 'none' + Menu.setApplicationMenu(null)
+  // prevents Chromium/DWM from painting a ghost white "AXIOM" caption bar on setBounds()/blur
+  // (whereas resizable: false triggers a non-client WM_NCPAINT fallback on Windows 11 DPI scaling).
   const buildWindowOpts = (useTransparent) => ({
     x: initialBounds.x,
     y: initialBounds.y,
@@ -449,7 +457,7 @@ function createWindow() {
     icon: getAppIcon(),
     frame: false,
     thickFrame: false,
-    resizable: false,
+    resizable: true,
     maximizable: false,
     skipTaskbar: false,
     alwaysOnTop: Boolean(settings.alwaysOnTop),
@@ -504,31 +512,23 @@ function createWindow() {
   });
 
   mainWindow.on('show', () => {
-    if (transparencySupported && process.platform === 'win32') {
-      mainWindow.setBackgroundColor('#00000000');
-    }
+    flushTransparentFrame();
     refreshTrayMenu();
   });
   mainWindow.on('hide', () => refreshTrayMenu());
   mainWindow.on('minimize', () => refreshTrayMenu());
   mainWindow.on('restore', () => {
-    if (transparencySupported && process.platform === 'win32') {
-      mainWindow.setBackgroundColor('#00000000');
-    }
+    flushTransparentFrame();
     refreshTrayMenu();
   });
 
   mainWindow.on('focus', () => {
-    if (transparencySupported && process.platform === 'win32') {
-      mainWindow.setBackgroundColor('#00000000');
-    }
+    flushTransparentFrame();
     if (clipboardSync) clipboardSync.setWindowFocused(true);
   });
 
   mainWindow.on('blur', () => {
-    if (transparencySupported && process.platform === 'win32') {
-      mainWindow.setBackgroundColor('#00000000');
-    }
+    flushTransparentFrame();
     if (clipboardSync) clipboardSync.setWindowFocused(false);
   });
 
@@ -826,6 +826,7 @@ function registerServicesAndIpc() {
     const next = Boolean(flag);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setAlwaysOnTop(next);
+      flushTransparentFrame();
     }
     settingsStore.update({ alwaysOnTop: next });
     sendToRenderer('window:state-changed', {

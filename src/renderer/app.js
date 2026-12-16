@@ -223,9 +223,9 @@
       connected: Boolean(state.session.connected),
       streamWidth: state.streamWidth || state.session.screenWidth || 0,
       streamHeight: state.streamHeight || state.session.screenHeight || 0,
-      bubblesOpen: state.bubblesOpen,
-      filesOpen: filesPanel.isOpen(),
-      settingsOpen: settingsView.isOpen(),
+      bubblesOpen: extra.bubblesOpen !== undefined ? extra.bubblesOpen : state.bubblesOpen,
+      filesOpen: extra.filesOpen !== undefined ? extra.filesOpen : filesPanel.isOpen(),
+      settingsOpen: extra.settingsOpen !== undefined ? extra.settingsOpen : settingsView.isOpen(),
       scale: extra.scale !== undefined ? extra.scale : state.phoneScale,
       persistScale: Boolean(extra.persistScale),
     });
@@ -479,23 +479,49 @@
   const settingsView = new window.AxiomSettingsView.AxiomSettingsView(el.settingsPanel, {
     onSettingsUpdated: (updated) => applySettings(updated),
     onOpenOnboarding: () => onboarding.open(),
-    onOpenChanged: (isOpen) => {
+    onOpenChanged: async (isOpen) => {
       document.querySelectorAll('[data-bubble="settings"]').forEach((btn) => {
         btn.classList.toggle('is-active', isOpen);
         btn.setAttribute('aria-pressed', String(isOpen));
       });
-      syncWindowLayout();
+      if (isOpen) {
+        // Pin to stationary edge BEFORE expanding window, then reveal panel once space exists (zero jump)
+        const expectedLeft = state.gutterSide === 'right';
+        el.app.classList.toggle('anchor-right', expectedLeft);
+        const layout = await syncWindowLayout({ settingsOpen: true });
+        if (layout && layout.ok) {
+          el.app.classList.toggle('anchor-right', layout.settingsSide === 'left');
+        }
+        if (settingsView.isOpen()) {
+          settingsView.setVisualOpen(true);
+        }
+      } else {
+        // Panel is already hidden; pin to stationary edge while trimming empty space (zero jump)
+        const wasLeft = el.app.classList.contains('settings-left');
+        el.app.classList.toggle('anchor-right', wasLeft);
+        await syncWindowLayout({ settingsOpen: false });
+        el.app.classList.remove('anchor-right');
+      }
     },
     onToast: showToast,
   });
 
   const origSettingsOpen = settingsView.open.bind(settingsView);
-  settingsView.open = (s) => {
+  settingsView.open = async (s) => {
     setClickThrough(false);
     if (filesPanel.isOpen()) {
       origSetFilesOpen(false);
     }
-    setBubblesOpen(false);
+    // Collapse bubbles cleanly first (right edge trims) so only one edge resizes at a time
+    if (state.bubblesOpen) {
+      state.bubblesOpen = false;
+      el.app.classList.remove('is-bubbles-open');
+      el.logoFloater.setAttribute('aria-expanded', 'false');
+      el.bubblesCluster.setAttribute('aria-hidden', 'true');
+      syncBubbleTabIndex();
+      el.app.classList.toggle('anchor-right', state.gutterSide === 'left');
+      await syncWindowLayout({ bubblesOpen: false, filesOpen: false, settingsOpen: false });
+    }
     origSettingsOpen(s);
   };
 

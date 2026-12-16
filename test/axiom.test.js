@@ -986,7 +986,8 @@ test('UI1/UI2/UI3/UI6/UI7: Layout math keeps phone pixel-identical across bubble
   const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   assert.match(mainJs, /frame:\s*false/);
   assert.match(mainJs, /thickFrame:\s*false/);
-  assert.match(mainJs, /resizable:\s*false/);
+  assert.match(mainJs, /resizable:\s*true/);
+  assert.match(mainJs, /flushTransparentFrame/);
   assert.match(mainJs, /skipTaskbar:\s*false/);
   assert.match(mainJs, /new Tray\(/);
   assert.match(mainJs, /Hide AXIOM/);

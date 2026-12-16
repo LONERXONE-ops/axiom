@@ -47,11 +47,16 @@
       this.recordingAction = null;
       this._open = true;
       this.render({ preserveScroll: false });
-      this.panelEl.classList.add('is-open');
       this.panelEl.setAttribute('aria-hidden', 'false');
       this.onOpenChanged(true);
-      const closeBtn = this.panelEl.querySelector('[data-action="close-settings"]');
-      if (closeBtn) closeBtn.focus();
+    }
+
+    setVisualOpen(visible) {
+      this.panelEl.classList.toggle('is-open', Boolean(visible));
+      if (visible) {
+        const closeBtn = this.panelEl.querySelector('[data-action="close-settings"]');
+        if (closeBtn) closeBtn.focus();
+      }
     }
 
     close() {

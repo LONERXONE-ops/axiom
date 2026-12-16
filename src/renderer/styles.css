@@ -154,6 +154,11 @@ canvas:focus-visible {
   background: transparent;
 }
 
+/* When expanding/shrinking left-side panels, pin assembly to stationary right edge (zero 1-frame phone jump) */
+.app-shell.anchor-right .floating-assembly {
+  justify-content: flex-end;
+}
+
 /* Explicit flex order so gutter, files, and settings panel align pixel-exact on either side of phone */
 .phone-cutout {
   order: 20;
