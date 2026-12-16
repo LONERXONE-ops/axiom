@@ -28,14 +28,16 @@
   ];
 
   class AxiomSettingsView {
-    constructor(modalEl, callbacks = {}) {
-      this.modalEl = modalEl;
+    constructor(panelEl, callbacks = {}) {
+      this.panelEl = panelEl;
       this.onSettingsUpdated = callbacks.onSettingsUpdated || (() => {});
       this.onOpenOnboarding = callbacks.onOpenOnboarding || (() => {});
+      this.onOpenChanged = callbacks.onOpenChanged || (() => {});
       this.onToast = callbacks.onToast || (() => {});
       this.settings = null;
       this.activeTab = 'display';
       this.recordingAction = null;
+      this._open = false;
 
       this._bindGlobalKeyRecorder();
     }
@@ -43,21 +45,26 @@
     open(currentSettings) {
       this.settings = JSON.parse(JSON.stringify(currentSettings));
       this.recordingAction = null;
+      this._open = true;
       this.render({ preserveScroll: false });
-      this.modalEl.hidden = false;
-      this.modalEl.setAttribute('aria-hidden', 'false');
-      const closeBtn = this.modalEl.querySelector('[data-action="close-settings"]');
+      this.panelEl.classList.add('is-open');
+      this.panelEl.setAttribute('aria-hidden', 'false');
+      this.onOpenChanged(true);
+      const closeBtn = this.panelEl.querySelector('[data-action="close-settings"]');
       if (closeBtn) closeBtn.focus();
     }
 
     close() {
+      if (!this._open) return;
+      this._open = false;
       this.recordingAction = null;
-      this.modalEl.hidden = true;
-      this.modalEl.setAttribute('aria-hidden', 'true');
+      this.panelEl.classList.remove('is-open');
+      this.panelEl.setAttribute('aria-hidden', 'true');
+      this.onOpenChanged(false);
     }
 
     isOpen() {
-      return !this.modalEl.hidden;
+      return this._open;
     }
 
     /**
@@ -104,7 +111,7 @@
     render(options = {}) {
       if (!this.settings) return;
       const preserveScroll = options.preserveScroll !== false;
-      const prevBody = this.modalEl.querySelector('#settings-body-content');
+      const prevBody = this.panelEl.querySelector('#settings-body-content');
       const savedScrollTop = preserveScroll && prevBody ? prevBody.scrollTop : 0;
 
       const s = this.settings;
@@ -116,9 +123,8 @@
         { id: 'about', label: 'About' },
       ];
 
-      this.modalEl.innerHTML = `
-        <div class="modal-backdrop" data-action="close-settings"></div>
-        <div class="modal-card modal-card-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      this.panelEl.innerHTML = `
+        <div class="settings-panel-inner" role="region" aria-labelledby="settings-title">
           <div class="modal-header settings-header">
             <h2 id="settings-title" class="modal-title">Settings</h2>
             <button type="button" class="icon-btn icon-btn-sm" data-action="close-settings" aria-label="Close settings">
@@ -147,7 +153,7 @@
         </div>
       `;
 
-      const body = this.modalEl.querySelector('#settings-body-content');
+      const body = this.panelEl.querySelector('#settings-body-content');
 
       if (this.activeTab === 'display') {
         body.innerHTML = `
@@ -337,11 +343,11 @@
     }
 
     _wireEvents() {
-      this.modalEl.querySelectorAll('[data-action="close-settings"]').forEach((btn) => {
+      this.panelEl.querySelectorAll('[data-action="close-settings"]').forEach((btn) => {
         btn.addEventListener('click', () => this.close());
       });
 
-      this.modalEl.querySelectorAll('[data-tab]').forEach((btn) => {
+      this.panelEl.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.activeTab = btn.dataset.tab;
           this.recordingAction = null;
@@ -349,7 +355,7 @@
         });
       });
 
-      const resetBtn = this.modalEl.querySelector('[data-action="reset-settings"]');
+      const resetBtn = this.panelEl.querySelector('[data-action="reset-settings"]');
       if (resetBtn) {
         resetBtn.addEventListener('click', async () => {
           const updated = await window.axiom.resetSettings();
@@ -360,7 +366,7 @@
         });
       }
 
-      const onboardingBtn = this.modalEl.querySelector('[data-action="open-onboarding"]');
+      const onboardingBtn = this.panelEl.querySelector('[data-action="open-onboarding"]');
       if (onboardingBtn) {
         onboardingBtn.addEventListener('click', () => {
           this.close();
@@ -368,15 +374,15 @@
         });
       }
 
-      this.modalEl.querySelectorAll('input[name="preset"]').forEach((radio) => {
+      this.panelEl.querySelectorAll('input[name="preset"]').forEach((radio) => {
         radio.addEventListener('change', () => {
           this._patch({ preset: radio.value }, { rerender: true });
         });
       });
 
-      const maxSizeEl = this.modalEl.querySelector('#set-max-size');
-      const maxFpsEl = this.modalEl.querySelector('#set-max-fps');
-      const bitrateEl = this.modalEl.querySelector('#set-bitrate');
+      const maxSizeEl = this.panelEl.querySelector('#set-max-size');
+      const maxFpsEl = this.panelEl.querySelector('#set-max-fps');
+      const bitrateEl = this.panelEl.querySelector('#set-bitrate');
       const onCustomChange = () => {
         this._patch(
           {
@@ -393,21 +399,21 @@
       if (bitrateEl) bitrateEl.addEventListener('change', onCustomChange);
 
       // Update toggle switches in-place (zero DOM teardown -> zero scroll jump!)
-      this.modalEl.querySelectorAll('input[data-toggle]').forEach((input) => {
+      this.panelEl.querySelectorAll('input[data-toggle]').forEach((input) => {
         input.addEventListener('change', () => {
           this._patch({ [input.dataset.toggle]: input.checked }, { rerender: false });
         });
       });
 
-      this.modalEl.querySelectorAll('[data-record]').forEach((btn) => {
+      this.panelEl.querySelectorAll('[data-record]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.recordingAction = btn.dataset.record;
           this.render({ preserveScroll: true });
         });
       });
 
-      const saveFolderBtn = this.modalEl.querySelector('#save-push-folder');
-      const folderInput = this.modalEl.querySelector('#set-push-folder');
+      const saveFolderBtn = this.panelEl.querySelector('#save-push-folder');
+      const folderInput = this.panelEl.querySelector('#set-push-folder');
       if (saveFolderBtn && folderInput) {
         saveFolderBtn.addEventListener('click', async () => {
           const val = folderInput.value.trim();

@@ -72,8 +72,13 @@ const layoutState = {
   gutterW: GUTTER_COLLAPSED_W,
   filesW: 0,
   sideW: GUTTER_COLLAPSED_W,
+  settingsSide: null,
+  settingsW: 0,
+  leftExtW: 0,
+  rightExtW: GUTTER_COLLAPSED_W,
   bubblesOpen: false,
   filesOpen: false,
+  settingsOpen: false,
   connected: false,
   streamWidth: 0,
   streamHeight: 0,
@@ -180,11 +185,16 @@ function getLayoutSnapshot() {
     gutterW: layoutState.gutterW,
     filesW: layoutState.filesW,
     sideW: layoutState.sideW,
+    settingsSide: layoutState.settingsSide,
+    settingsW: layoutState.settingsW,
+    leftExtW: layoutState.leftExtW,
+    rightExtW: layoutState.rightExtW,
     bubblesOpen: layoutState.bubblesOpen,
     filesOpen: layoutState.filesOpen,
+    settingsOpen: layoutState.settingsOpen,
     scale: layoutState.scale,
     transparent: transparencySupported,
-    width: layoutState.phoneW + layoutState.sideW + 2 * WINDOW_PAD,
+    width: layoutState.phoneW + layoutState.leftExtW + layoutState.rightExtW + 2 * WINDOW_PAD,
     height: layoutState.phoneH + 2 * WINDOW_PAD,
   };
 }
@@ -198,6 +208,7 @@ function applyWindowLayout(patch = {}) {
   if (patch.streamHeight !== undefined) layoutState.streamHeight = Number(patch.streamHeight) || 0;
   if (patch.bubblesOpen !== undefined) layoutState.bubblesOpen = Boolean(patch.bubblesOpen);
   if (patch.filesOpen !== undefined) layoutState.filesOpen = Boolean(patch.filesOpen);
+  if (patch.settingsOpen !== undefined) layoutState.settingsOpen = Boolean(patch.settingsOpen);
   if (patch.scale !== undefined) layoutState.scale = clampScale(patch.scale);
 
   const workArea = getCurrentDisplayWorkArea();
@@ -216,7 +227,7 @@ function applyWindowLayout(patch = {}) {
   layoutState.scale = dims.scale;
 
   // Only re-clamp phone origin if the phone's own size changed (e.g. scaling or rotation),
-  // NEVER when only toggling bubbles or files — guaranteeing zero position jump!
+  // NEVER when only toggling bubbles, files, or settings — guaranteeing zero position jump!
   const phoneSizeChanged = dims.phoneW !== prevPhoneW || dims.phoneH !== prevPhoneH;
   if (phoneSizeChanged) {
     const clampedOrigin = clampPhoneOriginToWorkArea(
@@ -237,6 +248,7 @@ function applyWindowLayout(patch = {}) {
     phoneH: layoutState.phoneH,
     bubblesOpen: layoutState.bubblesOpen,
     filesOpen: layoutState.filesOpen,
+    settingsOpen: layoutState.settingsOpen,
     currentSide: layoutState.gutterSide,
     workArea,
   });
@@ -245,6 +257,10 @@ function applyWindowLayout(patch = {}) {
   layoutState.gutterW = nextBounds.gutterW;
   layoutState.filesW = nextBounds.filesW;
   layoutState.sideW = nextBounds.sideW;
+  layoutState.settingsSide = nextBounds.settingsSide;
+  layoutState.settingsW = nextBounds.settingsW;
+  layoutState.leftExtW = nextBounds.leftExtW;
+  layoutState.rightExtW = nextBounds.rightExtW;
 
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFullScreen() && !mainWindow.isMaximized()) {
     const cur = mainWindow.getBounds();
@@ -371,6 +387,7 @@ function createWindow() {
   layoutState.streamHeight = 0;
   layoutState.bubblesOpen = false;
   layoutState.filesOpen = false;
+  layoutState.settingsOpen = false;
 
   const initDims = computePhoneDimensions({
     connected: false,
@@ -406,6 +423,10 @@ function createWindow() {
   layoutState.gutterW = initialBounds.gutterW;
   layoutState.filesW = initialBounds.filesW;
   layoutState.sideW = initialBounds.sideW;
+  layoutState.settingsSide = initialBounds.settingsSide;
+  layoutState.settingsW = initialBounds.settingsW;
+  layoutState.leftExtW = initialBounds.leftExtW;
+  layoutState.rightExtW = initialBounds.rightExtW;
 
   transparencySupported = detectTransparencySupport();
 
@@ -866,7 +887,7 @@ function registerServicesAndIpc() {
     if (!wasDragging || !mainWindow || mainWindow.isDestroyed()) return;
 
     const cur = mainWindow.getBounds();
-    const origin = extractPhoneOriginFromWindowBounds(cur, layoutState.gutterSide, layoutState.sideW);
+    const origin = extractPhoneOriginFromWindowBounds(cur, layoutState.leftExtW);
     const wa = getDisplayWorkAreaForRect({
       x: origin.phoneX,
       y: origin.phoneY,

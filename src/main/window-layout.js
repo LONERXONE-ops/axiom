@@ -12,7 +12,7 @@
  */
 
 const WINDOW_PAD = 6;
-const BEZEL_H = 15;
+const BEZEL_H = 18;
 const PHONE_BORDER = 2; // 1px border on each side of .phone-cutout
 const BASE_PHONE_W = 276;
 const BASE_PHONE_H = 576;
@@ -22,6 +22,7 @@ const MAX_SCALE = 1.8;
 const GUTTER_COLLAPSED_W = 50; // 8px gap + 36px hovering logo + 6px outer breathing room
 const GUTTER_EXPANDED_W = 214; // 8px gap + 36px logo + 7px gap + 65px 2-col bubbles + 98px label room (clears col 2)
 const FILES_PANEL_W = 296;     // 8px gap + 288px files panel
+const SETTINGS_PANEL_W = 296;  // 8px gap + 288px side settings panel
 
 function clampScale(scale) {
   const n = Number(scale);
@@ -97,9 +98,35 @@ function chooseGutterSide({
 }
 
 /**
+ * Chooses which side ('left' | 'right') should host the floating Settings side panel.
+ * Prefers the side OPPOSITE the hovering logo/gutter so Settings opens immediately beside
+ * the phone while the logo stays floating on the other side, falling back cleanly if tight.
+ */
+function chooseSettingsSide({
+  phoneX,
+  phoneW,
+  gutterSide,
+  gutterTotalW,
+  workArea = { x: 0, y: 0, width: 1440, height: 900 },
+}) {
+  const spaceRight = workArea.x + workArea.width - (phoneX + phoneW + WINDOW_PAD);
+  const spaceLeft = phoneX - WINDOW_PAD - workArea.x;
+  const preferred = gutterSide === 'right' ? 'left' : 'right';
+
+  if (preferred === 'left') {
+    if (spaceLeft >= SETTINGS_PANEL_W) return 'left';
+    if (spaceRight >= gutterTotalW + SETTINGS_PANEL_W) return 'right';
+    return spaceLeft >= spaceRight - gutterTotalW ? 'left' : 'right';
+  }
+  if (spaceRight >= SETTINGS_PANEL_W) return 'right';
+  if (spaceLeft >= gutterTotalW + SETTINGS_PANEL_W) return 'left';
+  return spaceRight >= spaceLeft - gutterTotalW ? 'right' : 'left';
+}
+
+/**
  * Computes exact BrowserWindow bounds around a FIXED phone rect (phoneX, phoneY, phoneW, phoneH).
  * Guarantees that the phone's on-screen coordinates remain pixel-identical regardless of
- * bubblesOpen, filesOpen, or gutterSide flips.
+ * bubblesOpen, filesOpen, settingsOpen, or left/right flips.
  */
 function computeWindowBoundsForPhone({
   phoneX,
@@ -108,6 +135,7 @@ function computeWindowBoundsForPhone({
   phoneH,
   bubblesOpen = false,
   filesOpen = false,
+  settingsOpen = false,
   currentSide = 'right',
   workArea = { x: 0, y: 0, width: 1440, height: 900 },
 }) {
@@ -123,11 +151,19 @@ function computeWindowBoundsForPhone({
     workArea,
   });
 
-  const width = Math.round(phoneW + sideW + 2 * WINDOW_PAD);
+  const settingsW = settingsOpen ? SETTINGS_PANEL_W : 0;
+  const settingsSide = settingsOpen
+    ? chooseSettingsSide({ phoneX, phoneW, gutterSide, gutterTotalW: sideW, workArea })
+    : null;
+
+  const leftExtW =
+    (gutterSide === 'left' ? sideW : 0) + (settingsSide === 'left' ? settingsW : 0);
+  const rightExtW =
+    (gutterSide === 'right' ? sideW : 0) + (settingsSide === 'right' ? settingsW : 0);
+
+  const width = Math.round(phoneW + leftExtW + rightExtW + 2 * WINDOW_PAD);
   const height = Math.round(phoneH + 2 * WINDOW_PAD);
-  const x = Math.round(
-    gutterSide === 'left' ? phoneX - WINDOW_PAD - sideW : phoneX - WINDOW_PAD
-  );
+  const x = Math.round(phoneX - WINDOW_PAD - leftExtW);
   const y = Math.round(phoneY - WINDOW_PAD);
 
   return {
@@ -139,6 +175,10 @@ function computeWindowBoundsForPhone({
     gutterW,
     filesW,
     sideW,
+    settingsSide,
+    settingsW,
+    leftExtW,
+    rightExtW,
     phoneRect: {
       x: Math.round(phoneX),
       y: Math.round(phoneY),
@@ -150,13 +190,17 @@ function computeWindowBoundsForPhone({
 
 /**
  * Inverse mapping: recovers the phone cutout's exact on-screen (phoneX, phoneY)
- * from BrowserWindow bounds and current gutter configuration.
+ * from BrowserWindow bounds. Accepts either (winBounds, leftExtW) or legacy
+ * (winBounds, gutterSide, sideW).
  */
-function extractPhoneOriginFromWindowBounds(winBounds, gutterSide, sideW) {
-  const phoneX =
-    gutterSide === 'left'
-      ? Math.round(winBounds.x + WINDOW_PAD + sideW)
-      : Math.round(winBounds.x + WINDOW_PAD);
+function extractPhoneOriginFromWindowBounds(winBounds, gutterSideOrLeftExt, sideW = 0) {
+  const leftExt =
+    typeof gutterSideOrLeftExt === 'number'
+      ? gutterSideOrLeftExt
+      : gutterSideOrLeftExt === 'left'
+        ? sideW
+        : 0;
+  const phoneX = Math.round(winBounds.x + WINDOW_PAD + leftExt);
   const phoneY = Math.round(winBounds.y + WINDOW_PAD);
   return { phoneX, phoneY };
 }
@@ -240,9 +284,11 @@ module.exports = {
   GUTTER_COLLAPSED_W,
   GUTTER_EXPANDED_W,
   FILES_PANEL_W,
+  SETTINGS_PANEL_W,
   clampScale,
   computePhoneDimensions,
   chooseGutterSide,
+  chooseSettingsSide,
   computeWindowBoundsForPhone,
   extractPhoneOriginFromWindowBounds,
   validatePhonePositionOnDisplays,

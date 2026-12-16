@@ -5,8 +5,10 @@
     app: document.getElementById('app'),
     phoneCutout: document.getElementById('phone-cutout'),
     phoneDragBezel: document.getElementById('phone-drag-bezel'),
+    bezelScreenOffBtn: document.getElementById('bezel-screen-off-btn'),
     phoneConnChip: document.getElementById('phone-conn-chip'),
-    phoneConnText: document.getElementById('phone-conn-text'),
+    connIconWifi: document.getElementById('conn-icon-wifi'),
+    connIconUsb: document.getElementById('conn-icon-usb'),
     stage: document.getElementById('stage'),
     sideGutter: document.getElementById('side-gutter'),
     logoFloater: document.getElementById('logo-floater'),
@@ -39,8 +41,6 @@
     hudRes: document.getElementById('hud-res'),
     scalePill: document.getElementById('scale-pill'),
     scalePillText: document.getElementById('scale-pill-text'),
-    screenOffBanner: document.getElementById('screen-off-banner'),
-    btnWakeScreen: document.getElementById('btn-wake-screen'),
     wifiQualityHint: document.getElementById('wifi-quality-hint'),
     reconnectBanner: document.getElementById('reconnect-banner'),
     reconnectTitle: document.getElementById('reconnect-title'),
@@ -54,7 +54,7 @@
     filesBreadcrumbs: document.getElementById('files-breadcrumbs'),
     filesList: document.getElementById('files-list'),
     transfersTray: document.getElementById('transfers-tray'),
-    settingsModal: document.getElementById('settings-modal'),
+    settingsPanel: document.getElementById('settings-panel'),
     onboardingModal: document.getElementById('onboarding-modal'),
     wirelessModal: document.getElementById('wireless-modal'),
     apkModal: document.getElementById('apk-modal'),
@@ -120,7 +120,6 @@
 
   function isAnyModalOpen() {
     return (
-      !el.settingsModal.hidden ||
       !el.onboardingModal.hidden ||
       !el.wirelessModal.hidden ||
       !el.apkModal.hidden
@@ -146,6 +145,7 @@
       if (node.classList.contains('logo-floater')) return true;
       if (node.classList.contains('bubble-btn') && state.bubblesOpen) return true;
       if (node.classList.contains('files-panel') && filesPanel.isOpen()) return true;
+      if (node.classList.contains('settings-panel') && settingsView.isOpen()) return true;
     }
     return false;
   }
@@ -159,6 +159,7 @@
   el.phoneCutout.addEventListener('pointerenter', () => setClickThrough(false));
   el.canvas.addEventListener('pointerenter', () => setClickThrough(false));
   el.logoFloater.addEventListener('pointerenter', () => setClickThrough(false));
+  if (el.settingsPanel) el.settingsPanel.addEventListener('pointerenter', () => setClickThrough(false));
 
   // =========================================================================
   // Deterministic Main-Driven Window Layout (phone size & screen pos invariant)
@@ -182,6 +183,8 @@
     if (!layout || !layout.ok) return;
     if (layout.transparent !== undefined) applyTransparencyMode(layout.transparent);
     if (layout.gutterSide) applyGutterSide(layout.gutterSide);
+    el.app.classList.toggle('settings-left', layout.settingsSide === 'left');
+    el.app.classList.toggle('settings-right', layout.settingsSide === 'right');
     if (typeof layout.scale === 'number') state.phoneScale = layout.scale;
 
     if (layout.phoneW > 0 && layout.phoneH > 0) {
@@ -222,6 +225,7 @@
       streamHeight: state.streamHeight || state.session.screenHeight || 0,
       bubblesOpen: state.bubblesOpen,
       filesOpen: filesPanel.isOpen(),
+      settingsOpen: settingsView.isOpen(),
       scale: extra.scale !== undefined ? extra.scale : state.phoneScale,
       persistScale: Boolean(extra.persistScale),
     });
@@ -366,8 +370,11 @@
     onClick: () => setBubblesOpen(!state.bubblesOpen),
   });
 
-  // Connected phone top bezel: drags window without touching canvas touch input
-  bindWindowDragSurface(el.phoneDragBezel, { threshold: 3 });
+  // Connected phone top bezel: drags window without intercepting canvas touch or bezel wake button
+  bindWindowDragSurface(el.phoneDragBezel, {
+    threshold: 3,
+    shouldIgnore: (e) => Boolean(e.target.closest('button')),
+  });
 
   // Disconnected empty screen background: drags window (ignoring interactive controls inside)
   bindWindowDragSurface(el.emptyState, {
@@ -409,8 +416,7 @@
       if (state.session.connected) {
         if (state.session.connectionType === 'wifi' && quality) {
           state.wifiQuality = quality;
-          const qLabel = quality === 'poor' ? 'Poor' : quality === 'fair' ? 'Fair' : 'Good';
-          el.phoneConnText.textContent = `WI-FI · ${qLabel}`;
+          updateConnectionIcon('wifi', quality, latencyMs);
           el.wifiQualityHint.hidden = quality !== 'poor';
         } else {
           el.wifiQualityHint.hidden = true;
@@ -463,19 +469,32 @@
 
   const origSetFilesOpen = filesPanel.setOpen.bind(filesPanel);
   filesPanel.setOpen = (open) => {
+    if (open && settingsView.isOpen()) {
+      settingsView.close();
+    }
     origSetFilesOpen(open);
     syncWindowLayout();
   };
 
-  const settingsView = new window.AxiomSettingsView.AxiomSettingsView(el.settingsModal, {
+  const settingsView = new window.AxiomSettingsView.AxiomSettingsView(el.settingsPanel, {
     onSettingsUpdated: (updated) => applySettings(updated),
     onOpenOnboarding: () => onboarding.open(),
+    onOpenChanged: (isOpen) => {
+      document.querySelectorAll('[data-bubble="settings"]').forEach((btn) => {
+        btn.classList.toggle('is-active', isOpen);
+        btn.setAttribute('aria-pressed', String(isOpen));
+      });
+      syncWindowLayout();
+    },
     onToast: showToast,
   });
 
   const origSettingsOpen = settingsView.open.bind(settingsView);
   settingsView.open = (s) => {
     setClickThrough(false);
+    if (filesPanel.isOpen()) {
+      origSetFilesOpen(false);
+    }
     setBubblesOpen(false);
     origSettingsOpen(s);
   };
@@ -521,6 +540,25 @@
       : 'Screen-off';
   }
 
+  function updateConnectionIcon(type, quality = 'good', latencyMs = null) {
+    const isWifi = type === 'wifi';
+    if (el.connIconWifi) el.connIconWifi.hidden = !isWifi;
+    if (el.connIconUsb) el.connIconUsb.hidden = isWifi;
+    el.phoneConnChip.classList.remove('quality-good', 'quality-fair', 'quality-poor');
+    if (isWifi) {
+      const q = quality === 'poor' || quality === 'fair' ? quality : 'good';
+      el.phoneConnChip.classList.add(`quality-${q}`);
+      const qLabel = q === 'poor' ? 'Poor' : q === 'fair' ? 'Fair' : 'Good';
+      const lat = typeof latencyMs === 'number' && latencyMs > 0 ? ` · ${latencyMs} ms` : '';
+      const tip = `Wi-Fi · ${qLabel}${lat}`;
+      el.phoneConnChip.title = tip;
+      el.phoneConnChip.setAttribute('aria-label', tip);
+    } else {
+      el.phoneConnChip.title = 'Connected via USB';
+      el.phoneConnChip.setAttribute('aria-label', 'Connected via USB');
+    }
+  }
+
   function updateUI() {
     const s = state.session;
     el.app.classList.toggle('is-connected', s.connected);
@@ -559,7 +597,7 @@
       el.statusDot.classList.add('is-connected');
       el.statusLabel.textContent = s.deviceName || 'Connected';
       el.phoneConnChip.hidden = false;
-      el.phoneConnText.textContent = s.connectionType === 'wifi' ? 'WI-FI' : 'USB';
+      updateConnectionIcon(s.connectionType, state.wifiQuality);
     } else if (s.connecting) {
       el.statusDot.classList.add('is-warn');
       el.statusLabel.textContent = 'Connecting…';
@@ -600,7 +638,9 @@
     const screenOffActive = s.connected && !s.displayPowerOn;
     el.bubScreenOff.classList.toggle('is-active', screenOffActive);
     el.bubScreenOff.setAttribute('aria-pressed', String(screenOffActive));
-    el.screenOffBanner.hidden = !screenOffActive;
+    if (el.bezelScreenOffBtn) {
+      el.bezelScreenOffBtn.hidden = !screenOffActive;
+    }
 
     const wifiActive = s.connected && s.connectionType === 'wifi';
     el.bubWireless.classList.toggle('is-active', wifiActive);
@@ -1334,7 +1374,11 @@
       } else if (action === 'wireless') {
         openWirelessModal();
       } else if (action === 'settings') {
-        if (state.settings) settingsView.open(state.settings);
+        if (settingsView.isOpen()) {
+          settingsView.close();
+        } else if (state.settings) {
+          settingsView.open(state.settings);
+        }
       } else if (action === 'pin') {
         const next = !(state.settings && state.settings.alwaysOnTop);
         const res = await window.axiom.setAlwaysOnTop(next);
@@ -1356,7 +1400,12 @@
     updateUI();
   });
   el.btnConnect.addEventListener('click', () => connectDevice(state.selectedSerial));
-  el.btnWakeScreen.addEventListener('click', () => window.axiom.setDisplayPower(true));
+  if (el.bezelScreenOffBtn) {
+    el.bezelScreenOffBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.axiom.setDisplayPower(true);
+    });
+  }
   el.btnCancelReconnect.addEventListener('click', async () => {
     state.reconnecting = false;
     el.reconnectBanner.hidden = true;

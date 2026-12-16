@@ -154,9 +154,37 @@ canvas:focus-visible {
   background: transparent;
 }
 
-/* Automatic left/right flip near screen edges */
-.app-shell.gutter-left .floating-assembly {
-  flex-direction: row-reverse;
+/* Explicit flex order so gutter, files, and settings panel align pixel-exact on either side of phone */
+.phone-cutout {
+  order: 20;
+}
+
+.app-shell.gutter-right .side-gutter {
+  order: 30;
+}
+
+.app-shell.gutter-right .files-panel {
+  order: 40;
+}
+
+.app-shell.gutter-left .side-gutter {
+  order: 10;
+}
+
+.app-shell.gutter-left .files-panel {
+  order: 5;
+}
+
+.app-shell.settings-left .settings-panel {
+  order: 15;
+}
+
+.app-shell.gutter-left.settings-left .settings-panel {
+  order: 1;
+}
+
+.app-shell.settings-right .settings-panel {
+  order: 35;
 }
 
 /* ==========================================================================
@@ -183,10 +211,10 @@ canvas:focus-visible {
   min-width: 162px;
 }
 
-/* Minimal top bezel drag strip: lets user drag phone window without interfering with touch */
+/* Minimal top bezel drag strip: wake icon (left) · drag pill (center) · signal icon (right) */
 .phone-drag-bezel {
-  height: 15px;
-  min-height: 15px;
+  height: 18px;
+  min-height: 18px;
   width: 100%;
   display: flex;
   align-items: center;
@@ -202,35 +230,120 @@ canvas:focus-visible {
 }
 
 .phone-bezel-pill {
-  width: 42px;
-  height: 3.5px;
+  width: 34px;
+  height: 3px;
   border-radius: var(--radius-pill);
   background: var(--bg-surface-2);
 }
 
-.phone-conn-chip {
+/* Top-bezel Screen-off / Wake icon button (replaces bulky in-screen alert) */
+.bezel-wake-btn {
   position: absolute;
-  right: 12px;
+  left: 14px;
   top: 50%;
   transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  color: var(--ink-secondary);
+  justify-content: center;
+  width: 20px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.bezel-wake-btn[hidden] {
+  display: none;
+}
+
+.bezel-wake-btn svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+
+.bezel-wake-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.bezel-wake-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+}
+
+/* Top-bezel Connection & Signal Icon (icon-first monochrome build) */
+.phone-conn-chip {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-primary);
+  pointer-events: auto;
+  cursor: default;
 }
 
 .phone-conn-chip[hidden] {
   display: none;
 }
 
-.conn-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ink-primary);
+.conn-svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+.conn-svg[hidden] {
+  display: none;
+}
+
+/* Wi-Fi 3-arc signal strength styling (Good = 3 arcs, Fair = 2 arcs, Poor = 1 pulsing arc) */
+.conn-svg-wifi .wifi-arc,
+.conn-svg-wifi .wifi-dot {
+  color: var(--ink-primary);
+  transition: opacity 220ms ease;
+}
+
+.phone-conn-chip.quality-good .wifi-arc-3,
+.phone-conn-chip.quality-good .wifi-arc-2,
+.phone-conn-chip.quality-good .wifi-arc-1 {
+  opacity: 1;
+}
+
+.phone-conn-chip.quality-fair .wifi-arc-3 {
+  opacity: 0.24;
+}
+
+.phone-conn-chip.quality-fair .wifi-arc-2,
+.phone-conn-chip.quality-fair .wifi-arc-1 {
+  opacity: 1;
+}
+
+.phone-conn-chip.quality-poor .wifi-arc-3,
+.phone-conn-chip.quality-poor .wifi-arc-2 {
+  opacity: 0.2;
+}
+
+.phone-conn-chip.quality-poor .wifi-arc-1,
+.phone-conn-chip.quality-poor .wifi-dot {
+  opacity: 1;
+  animation: axiom-wifi-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes axiom-wifi-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 .phone-stage {
@@ -1040,6 +1153,50 @@ canvas:focus-visible {
   width: auto;
   padding: 4px 8px;
   font-size: 12px;
+}
+
+/* ==========================================================================
+   Floating Settings Side Panel (opens beside phone, NEVER covers phone screen)
+   ========================================================================== */
+.settings-panel {
+  display: none;
+  width: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #080808;
+  background-clip: padding-box;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-phone);
+  flex-direction: column;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+.settings-panel.is-open {
+  display: flex;
+  width: var(--files-w);
+  min-width: var(--files-w);
+  pointer-events: auto;
+  box-shadow: none;
+}
+
+.app-shell.settings-left .settings-panel.is-open {
+  margin-right: 8px;
+  margin-left: 0;
+}
+
+.app-shell.settings-right .settings-panel.is-open {
+  margin-left: 8px;
+  margin-right: 0;
+}
+
+.settings-panel-inner {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 /* ==========================================================================
@@ -2215,6 +2372,9 @@ canvas:focus-visible {
   }
   .bubble-label,
   .files-panel,
+  .settings-panel,
+  .conn-svg-wifi .wifi-arc,
+  .conn-svg-wifi .wifi-dot,
   .toast,
   .btn,
   .toggle-track,

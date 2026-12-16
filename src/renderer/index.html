@@ -15,12 +15,35 @@
       <div class="floating-assembly">
         <!-- Phone-Shaped Cutout (ONLY the phone screen) -->
         <main id="phone-cutout" class="phone-cutout interactive-hit" role="main">
-          <!-- Subtle top bezel drag strip (moves window without intercepting touch on canvas) -->
+          <!-- Subtle top bezel drag strip: wake icon (left) · drag pill (center) · signal icon (right) -->
           <div id="phone-drag-bezel" class="phone-drag-bezel" title="Drag to move AXIOM">
+            <button
+              type="button"
+              id="bezel-screen-off-btn"
+              class="bezel-wake-btn"
+              title="Phone screen is off — click to wake"
+              aria-label="Wake phone screen"
+              hidden
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12.6 9.8A5 5 0 0 1 6.2 3.4a5.1 5.1 0 1 0 6.4 6.4Z" />
+              </svg>
+              <span class="bezel-wake-dot" aria-hidden="true"></span>
+            </button>
             <span class="phone-bezel-pill" aria-hidden="true"></span>
-            <span id="phone-conn-chip" class="phone-conn-chip" hidden>
-              <span id="phone-conn-dot" class="conn-dot" aria-hidden="true"></span>
-              <span id="phone-conn-text">USB</span>
+            <span id="phone-conn-chip" class="phone-conn-chip" hidden title="Connected" aria-label="Connection status">
+              <svg id="conn-icon-wifi" class="conn-svg conn-svg-wifi" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true" hidden>
+                <path class="wifi-arc wifi-arc-3" d="M1.8 5.8a8.8 8.8 0 0 1 12.4 0" />
+                <path class="wifi-arc wifi-arc-2" d="M4.2 8.4a5.4 5.4 0 0 1 7.6 0" />
+                <path class="wifi-arc wifi-arc-1" d="M6.6 11a2 2 0 0 1 2.8 0" />
+                <circle class="wifi-dot" cx="8" cy="13.2" r="1" fill="currentColor" stroke="none" />
+              </svg>
+              <svg id="conn-icon-usb" class="conn-svg conn-svg-usb" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <path d="M8 13.5V3m0 0L6.2 4.8M8 3l1.8 1.8M8 10.5l-3-2V6.8M8 8.5l3-1.8V5.5" />
+                <circle cx="8" cy="13.5" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="5" cy="6.2" r="1" fill="currentColor" stroke="none" />
+                <rect x="10.1" y="4.5" width="1.8" height="1.8" rx="0.4" fill="currentColor" stroke="none" />
+              </svg>
             </span>
           </div>
 
@@ -38,15 +61,6 @@
             <!-- Scale Feedback Pill (Ctrl+Scroll) -->
             <div id="scale-pill" class="stage-pill" hidden aria-live="polite">
               <span id="scale-pill-text">100%</span>
-            </div>
-
-            <!-- Screen-off Indicator Pill (M4 — whisper-slim in status bar zone) -->
-            <div id="screen-off-banner" class="stage-pill stage-pill-screenoff" hidden>
-              <svg class="pill-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                <path d="M12.6 9.8A5 5 0 0 1 6.2 3.4a5.1 5.1 0 1 0 6.4 6.4Z" />
-              </svg>
-              <span>Screen off</span>
-              <button type="button" id="btn-wake-screen" class="pill-action-btn">Wake</button>
             </div>
 
             <!-- Poor Wi-Fi Connection Quality Hint Pill (Part 2C) -->
@@ -134,12 +148,14 @@
             <div id="toast-container" class="toast-container" aria-live="polite"></div>
           </div>
 
-          <!-- In-Phone Modals (centered strictly inside phone cutout, never spilling into transparent gutter) -->
-          <div id="settings-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
+          <!-- In-Phone Modals (centered strictly inside phone cutout) -->
           <div id="onboarding-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
           <div id="wireless-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
           <div id="apk-modal" class="modal-root interactive-hit" hidden aria-hidden="true"></div>
         </main>
+
+        <!-- Floating Settings Side Panel (opens beside phone, never covers phone screen) -->
+        <aside id="settings-panel" class="settings-panel interactive-hit" aria-label="Settings" aria-hidden="true"></aside>
 
         <!-- Transparent Side Gutter: Hovering AXIOM Logo + Spring Floating Bubbles -->
         <aside id="side-gutter" class="side-gutter" aria-label="AXIOM floating controls">
