@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('axiom', {
   // Window controls (M2)
   setAlwaysOnTop: (flag) => ipcRenderer.invoke('window:always-on-top', flag),
   toggleFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
-  setLayoutSize: (size) => ipcRenderer.invoke('window:set-layout-size', size),
+  applyLayout: (patch) => ipcRenderer.invoke('window:apply-layout', patch),
   getWindowBounds: () => ipcRenderer.invoke('window:get-bounds'),
   setIgnoreMouseEvents: (ignore) => ipcRenderer.send('window:set-ignore-mouse', Boolean(ignore)),
   startWindowDrag: () => ipcRenderer.send('window:drag-start'),
@@ -98,5 +98,5 @@ contextBridge.exposeInMainWorld('axiom', {
   onWirelessReconnect: (cb) => subscribe('wireless:reconnect-status', cb),
   onWirelessState: (cb) => subscribe('wireless:state-changed', cb),
   onWindowState: (cb) => subscribe('window:state-changed', cb),
-  onGutterSide: (cb) => subscribe('window:gutter-side', cb),
+  onLayoutChanged: (cb) => subscribe('window:layout-changed', cb),
 });

@@ -195,10 +195,11 @@
       this.canvas.addEventListener('pointerup', releasePointer);
       this.canvas.addEventListener('pointercancel', releasePointer);
 
-      // Scroll wheel -> smooth Android scroll injection
+      // Scroll wheel -> smooth Android scroll injection (Ctrl/Cmd+wheel scales the phone window)
       this.canvas.addEventListener(
         'wheel',
         (e) => {
+          if (e.ctrlKey || e.metaKey) return;
           if (!this.isActive()) return;
           const pos = this.mapClientToDevice(e.clientX, e.clientY);
           if (!pos) return;

@@ -45,6 +45,8 @@ const DEFAULT_SETTINGS = {
   pushFolder: '/sdcard/Download',
   onboardingCompleted: false,
   autoReconnectWireless: true,
+  phoneScale: 1.0,
+  windowPosition: null,
   shortcuts: { ...DEFAULT_SHORTCUTS },
   pairedDevices: [],
 };
@@ -142,6 +144,24 @@ class SettingsStore {
     out.clipboardSync = Boolean(out.clipboardSync);
     out.onboardingCompleted = Boolean(out.onboardingCompleted);
     out.autoReconnectWireless = Boolean(out.autoReconnectWireless);
+    const scaleNum = Number(out.phoneScale);
+    out.phoneScale = Number.isFinite(scaleNum)
+      ? Math.round(Math.max(0.65, Math.min(1.8, scaleNum)) * 100) / 100
+      : 1.0;
+    if (
+      out.windowPosition &&
+      typeof out.windowPosition.x === 'number' &&
+      typeof out.windowPosition.y === 'number' &&
+      Number.isFinite(out.windowPosition.x) &&
+      Number.isFinite(out.windowPosition.y)
+    ) {
+      out.windowPosition = {
+        x: Math.round(out.windowPosition.x),
+        y: Math.round(out.windowPosition.y),
+      };
+    } else {
+      out.windowPosition = null;
+    }
     if (typeof out.pushFolder !== 'string' || !out.pushFolder.trim().startsWith('/')) {
       out.pushFolder = '/sdcard/Download';
     } else {

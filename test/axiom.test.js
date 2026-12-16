@@ -44,6 +44,16 @@ const { ClipboardSync } = require('../src/main/clipboard');
 const { parseLsOutput, normalizeRemotePath } = require('../src/main/files');
 const { parseDeviceIpFromRoute, parseMdnsServices } = require('../src/main/wireless');
 const { SettingsStore, PRESETS } = require('../src/main/settings');
+const {
+  WINDOW_PAD,
+  GUTTER_COLLAPSED_W,
+  GUTTER_EXPANDED_W,
+  FILES_PANEL_W,
+  computePhoneDimensions,
+  computeWindowBoundsForPhone,
+  extractPhoneOriginFromWindowBounds,
+  validatePhonePositionOnDisplays,
+} = require('../src/main/window-layout');
 
 test('M1: bundled resources exist and pinned server matches official SHA-256', async () => {
   const jarPath = getServerJarPath();
@@ -787,10 +797,217 @@ test('M3: ControlChannel remaps cursor touch/scroll to authoritative videoSize a
   assert.equal(written[0].readInt32BE(5), Math.round(0.5 * 1023));
 
   // Verify expanded gutter leaves enough transparent clearance for full bubble hover labels
-  const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const m = appJs.match(/GUTTER_EXPANDED_W\s*=\s*(\d+)/);
-  assert.ok(m, 'GUTTER_EXPANDED_W constant should exist in app.js');
-  assert.ok(Number(m[1]) >= 200, `Expected GUTTER_EXPANDED_W >= 200 for unclipped labels, got ${m[1]}`);
+  assert.ok(GUTTER_EXPANDED_W >= 200, `Expected GUTTER_EXPANDED_W >= 200 for unclipped labels, got ${GUTTER_EXPANDED_W}`);
 
   control.detach();
+});
+
+test('UI1/UI2/UI3/UI6/UI7: Layout math keeps phone pixel-identical across bubble/files toggles, edge flips, scale & display validation', () => {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+  const dims = computePhoneDimensions({
+    connected: true,
+    streamWidth: 460,
+    streamHeight: 1024,
+    scale: 1.0,
+    workArea,
+  });
+
+  // Case A: Centered phone on right gutter — opening/closing bubbles must keep phone pixel-identical
+  const phoneX = 600;
+  const phoneY = 180;
+  const collapsed = computeWindowBoundsForPhone({
+    phoneX,
+    phoneY,
+    phoneW: dims.phoneW,
+    phoneH: dims.phoneH,
+    bubblesOpen: false,
+    filesOpen: false,
+    currentSide: 'right',
+    workArea,
+  });
+  const expanded = computeWindowBoundsForPhone({
+    phoneX,
+    phoneY,
+    phoneW: dims.phoneW,
+    phoneH: dims.phoneH,
+    bubblesOpen: true,
+    filesOpen: false,
+    currentSide: 'right',
+    workArea,
+  });
+  const withFiles = computeWindowBoundsForPhone({
+    phoneX,
+    phoneY,
+    phoneW: dims.phoneW,
+    phoneH: dims.phoneH,
+    bubblesOpen: true,
+    filesOpen: true,
+    currentSide: 'right',
+    workArea,
+  });
+
+  // Exact window width = phoneW + gutterW + filesW + 2*WINDOW_PAD
+  assert.equal(collapsed.width, dims.phoneW + GUTTER_COLLAPSED_W + 2 * WINDOW_PAD);
+  assert.equal(expanded.width, dims.phoneW + GUTTER_EXPANDED_W + 2 * WINDOW_PAD);
+  assert.equal(withFiles.width, dims.phoneW + GUTTER_EXPANDED_W + FILES_PANEL_W + 2 * WINDOW_PAD);
+  assert.equal(collapsed.height, expanded.height);
+  assert.equal(collapsed.x, expanded.x);
+  assert.equal(collapsed.y, expanded.y);
+
+  // Recovered on-screen phone origin is pixel-identical across all states
+  assert.deepEqual(
+    extractPhoneOriginFromWindowBounds(collapsed, collapsed.gutterSide, collapsed.sideW),
+    { phoneX, phoneY }
+  );
+  assert.deepEqual(
+    extractPhoneOriginFromWindowBounds(expanded, expanded.gutterSide, expanded.sideW),
+    { phoneX, phoneY }
+  );
+  assert.deepEqual(
+    extractPhoneOriginFromWindowBounds(withFiles, withFiles.gutterSide, withFiles.sideW),
+    { phoneX, phoneY }
+  );
+
+  // Case B: Phone parked near right edge — opening bubbles flips gutter to 'left' WITHOUT moving the phone!
+  const nearRightPhoneX = workArea.width - dims.phoneW - GUTTER_COLLAPSED_W - WINDOW_PAD - 10;
+  const edgeCollapsed = computeWindowBoundsForPhone({
+    phoneX: nearRightPhoneX,
+    phoneY,
+    phoneW: dims.phoneW,
+    phoneH: dims.phoneH,
+    bubblesOpen: false,
+    filesOpen: false,
+    currentSide: 'right',
+    workArea,
+  });
+  const edgeExpanded = computeWindowBoundsForPhone({
+    phoneX: nearRightPhoneX,
+    phoneY,
+    phoneW: dims.phoneW,
+    phoneH: dims.phoneH,
+    bubblesOpen: true,
+    filesOpen: false,
+    currentSide: edgeCollapsed.gutterSide,
+    workArea,
+  });
+  assert.equal(edgeCollapsed.gutterSide, 'right');
+  assert.equal(edgeExpanded.gutterSide, 'left');
+  // Window x shifts left to host the expanded gutter on the left, keeping the phone pixel-identical!
+  assert.equal(edgeExpanded.x, nearRightPhoneX - WINDOW_PAD - GUTTER_EXPANDED_W);
+  assert.deepEqual(
+    extractPhoneOriginFromWindowBounds(edgeCollapsed, edgeCollapsed.gutterSide, edgeCollapsed.sideW),
+    extractPhoneOriginFromWindowBounds(edgeExpanded, edgeExpanded.gutterSide, edgeExpanded.sideW)
+  );
+
+  // Case C: Phone scaling (Ctrl+Scroll) scales smoothly and clamps within [0.65, 1.8]
+  const scaledUp = computePhoneDimensions({
+    connected: true,
+    streamWidth: 460,
+    streamHeight: 1024,
+    scale: 1.25,
+    workArea,
+  });
+  assert.ok(scaledUp.phoneH > dims.phoneH && scaledUp.phoneW > dims.phoneW);
+
+  // Case D: Saved position validated against connected displays (restores on 2nd monitor, resets if unplugged)
+  const disp1 = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const disp2 = { workArea: { x: 1920, y: 0, width: 1920, height: 1040 } };
+  const onDisp2 = validatePhonePositionOnDisplays(
+    { x: 2200, y: 120 },
+    dims.phoneW,
+    dims.phoneH,
+    [disp1, disp2],
+    disp1.workArea
+  );
+  assert.equal(onDisp2.restored, true);
+  assert.equal(onDisp2.phoneX, 2200);
+  assert.equal(onDisp2.phoneY, 120);
+
+  const unplugged = validatePhonePositionOnDisplays(
+    { x: 2200, y: 120 },
+    dims.phoneW,
+    dims.phoneH,
+    [disp1],
+    disp1.workArea
+  );
+  assert.equal(unplugged.restored, false);
+  assert.ok(unplugged.phoneX >= disp1.workArea.x && unplugged.phoneX < disp1.workArea.width);
+
+  // Settings persistence for phoneScale and windowPosition
+  const tmpFile = path.join(os.tmpdir(), `axiom-layout-settings-${Date.now()}.json`);
+  const store = new SettingsStore(tmpFile);
+  store.update({ phoneScale: 1.35, windowPosition: { x: 420, y: 110 } });
+  const reloaded = new SettingsStore(tmpFile);
+  assert.equal(reloaded.get('phoneScale'), 1.35);
+  assert.deepEqual(reloaded.get('windowPosition'), { x: 420, y: 110 });
+  fs.unlinkSync(tmpFile);
+
+  // Verify BrowserWindow anti-ghost-titlebar options & Tray presence in main.js
+  const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(mainJs, /frame:\s*false/);
+  assert.match(mainJs, /thickFrame:\s*false/);
+  assert.match(mainJs, /resizable:\s*false/);
+  assert.match(mainJs, /skipTaskbar:\s*false/);
+  assert.match(mainJs, /new Tray\(/);
+  assert.match(mainJs, /Hide AXIOM/);
+  assert.match(mainJs, /Show AXIOM/);
+  assert.match(mainJs, /label:\s*'Quit'/);
+});
+
+test('UI4: QualitySmoother uses 5s rolling average and ~2s hysteresis without flicker', () => {
+  const code = fs.readFileSync(path.join(__dirname, '../src/renderer/decoder.js'), 'utf8');
+  const sandbox = { window: {}, console };
+  vm.runInNewContext(code, sandbox);
+  const { QualitySmoother } = sandbox.window.AxiomDecoder;
+
+  const smoother = new QualitySmoother({ windowMs: 5000, holdMs: 2000 });
+
+  // Brief jitter spike for 1s must NOT flicker out of 'good'
+  smoother.recordJitter(40, 1000);
+  assert.equal(smoother.evaluate(1000).quality, 'good');
+  smoother.recordJitter(40, 2000);
+  assert.equal(smoother.evaluate(2000).quality, 'good'); // only 1s elapsed (< 2s hold)
+
+  // Sustained fair jitter for >= 2s switches cleanly to 'fair'
+  smoother.recordJitter(40, 3100);
+  assert.equal(smoother.evaluate(3100).quality, 'fair');
+
+  // Single good sample must NOT immediately bounce back to 'good' (rolling 5s avg + 2s hold)
+  smoother.recordJitter(5, 3600);
+  assert.equal(smoother.evaluate(3600).quality, 'fair');
+
+  // After old high samples age out of 5s window AND good holds for >= 2s, recovers to 'good'
+  smoother.recordJitter(5, 8500);
+  assert.equal(smoother.evaluate(8500).quality, 'fair'); // candidate='good' starts timer at 8500
+  smoother.recordJitter(5, 9500);
+  assert.equal(smoother.evaluate(9500).quality, 'fair'); // 1s < 2s hold
+  smoother.recordJitter(5, 10600);
+  assert.equal(smoother.evaluate(10600).quality, 'good'); // 2.1s >= 2s hold -> switched!
+});
+
+test('UI5: Bubbles have aria-labels, visible labels, fixed group order, gear Settings, distinct Recents & Screen-off', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/renderer/styles.css'), 'utf8');
+
+  // Every bubble button has aria-label and a .bubble-label span
+  const bubbleMatches = [...html.matchAll(/<button[^>]*class="bubble-btn[^"]*"[^>]*>[\s\S]*?<\/button>/g)];
+  assert.ok(bubbleMatches.length >= 20, 'Expected disconnected + connected bubble buttons');
+  for (const [block] of bubbleMatches) {
+    assert.match(block, /aria-label="[^"]+"/, `Missing aria-label on bubble: ${block.slice(0, 100)}`);
+    assert.match(block, /<span class="bubble-label">[^<]+<\/span>/, 'Missing visible bubble-label span');
+  }
+
+  // Connected bubble groups appear in exact fixed order: navigation, volume, system, tools
+  const groupOrder = [...html.matchAll(/data-group="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(groupOrder, ['navigation', 'volume', 'system', 'tools']);
+
+  // Recents and Screen-off SVGs are distinct
+  const recentsMatch = html.match(/data-nav="recents"[\s\S]*?(<svg[\s\S]*?<\/svg>)/);
+  const screenOffMatch = html.match(/data-bubble="screenOff"[\s\S]*?(<svg[\s\S]*?<\/svg>)/);
+  assert.ok(recentsMatch && screenOffMatch);
+  assert.notEqual(recentsMatch[1], screenOffMatch[1]);
+
+  // Hover AND keyboard focus reveal labels, and page/body stay transparent
+  assert.match(css, /\.bubble-btn:focus-visible \.bubble-label/);
+  assert.match(css, /background:\s*transparent\s*!important/);
 });

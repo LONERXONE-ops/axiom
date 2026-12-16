@@ -74,6 +74,102 @@
     return out;
   }
 
+  /**
+   * Smooths Wi-Fi connection quality ('good' | 'fair' | 'poor') using:
+   *  - 5-second rolling average of packet arrival jitter + 5-second drop count
+   *  - Threshold deadband + ~2-second hold hysteresis before switching levels
+   */
+  class QualitySmoother {
+    constructor(options = {}) {
+      this.windowMs = options.windowMs || 5000;
+      this.holdMs = options.holdMs || 2000;
+      this.reset();
+    }
+
+    reset() {
+      this._jitterSamples = [];
+      this._dropTimestamps = [];
+      this.level = 'good';
+      this._pendingLevel = null;
+      this._pendingSince = 0;
+    }
+
+    recordJitter(jitterMs, now) {
+      if (typeof jitterMs !== 'number' || !Number.isFinite(jitterMs)) return;
+      this._jitterSamples.push({ ts: now, val: Math.max(0, jitterMs) });
+      this._prune(now);
+    }
+
+    recordDrop(now) {
+      this._dropTimestamps.push(now);
+      this._prune(now);
+    }
+
+    _prune(now) {
+      const cutoff = now - this.windowMs;
+      while (this._jitterSamples.length && this._jitterSamples[0].ts < cutoff) {
+        this._jitterSamples.shift();
+      }
+      while (this._dropTimestamps.length && this._dropTimestamps[0] < cutoff) {
+        this._dropTimestamps.shift();
+      }
+    }
+
+    _classifyWithDeadband(avgJitter, recentDrops) {
+      // Immediate escalation thresholds
+      if (recentDrops >= 3 || avgJitter >= 55) return 'poor';
+
+      if (this.level === 'poor') {
+        // Require clear recovery before leaving 'poor'
+        if (recentDrops >= 2 || avgJitter >= 45) return 'poor';
+        if (recentDrops >= 1 || avgJitter >= 25) return 'fair';
+        return 'good';
+      }
+
+      if (this.level === 'fair') {
+        // Require clear recovery before stepping back to 'good'
+        if (recentDrops >= 1 || avgJitter >= 18) return 'fair';
+        return 'good';
+      }
+
+      // Currently 'good'
+      if (recentDrops >= 1 || avgJitter >= 25) return 'fair';
+      return 'good';
+    }
+
+    evaluate(now) {
+      this._prune(now);
+      let avgJitter = 0;
+      if (this._jitterSamples.length > 0) {
+        let sum = 0;
+        for (let i = 0; i < this._jitterSamples.length; i++) {
+          sum += this._jitterSamples[i].val;
+        }
+        avgJitter = sum / this._jitterSamples.length;
+      }
+      const recentDrops = this._dropTimestamps.length;
+      const candidate = this._classifyWithDeadband(avgJitter, recentDrops);
+
+      if (candidate === this.level) {
+        this._pendingLevel = null;
+        this._pendingSince = 0;
+      } else if (this._pendingLevel !== candidate) {
+        this._pendingLevel = candidate;
+        this._pendingSince = now;
+      } else if (now - this._pendingSince >= this.holdMs) {
+        this.level = candidate;
+        this._pendingLevel = null;
+        this._pendingSince = 0;
+      }
+
+      return {
+        quality: this.level,
+        avgJitterMs: Math.round(avgJitter),
+        recentDrops,
+      };
+    }
+  }
+
   class AxiomVideoDecoder {
     constructor(canvas, callbacks = {}) {
       this.canvas = canvas;
@@ -94,14 +190,14 @@
       this._pendingPackets = [];
       this._destroyed = false;
 
-      // Metrics & connection quality (jitter + decode queue drops)
+      // Metrics & connection quality (5s rolling average + 2s hysteresis)
       this._frameTimestamps = [];
       this._pendingRecvTimes = new Map();
       this._latencyMs = 0;
       this._lastPacketArrivalMs = 0;
       this._lastInterArrivalMs = 0;
       this._jitterMs = 0;
-      this._dropTimestamps = [];
+      this._qualitySmoother = new QualitySmoother({ windowMs: 5000, holdMs: 2000 });
       this._statsTimer = setInterval(() => this._emitStats(), 500);
     }
 
@@ -177,6 +273,7 @@
         if (gap < 250 && this._lastInterArrivalMs > 0) {
           const diff = Math.abs(gap - this._lastInterArrivalMs);
           this._jitterMs = this._jitterMs + (diff - this._jitterMs) / 8;
+          this._qualitySmoother.recordJitter(diff, arrivalNow);
         }
         this._lastInterArrivalMs = gap < 250 ? gap : 0;
       }
@@ -190,7 +287,7 @@
       // Backpressure guard: drop non-keyframes & jump cleanly to next keyframe to avoid corruption
       if (!isKey && this.decoder.decodeQueueSize > 6) {
         this.waitingForKeyFrame = true;
-        this._dropTimestamps.push(arrivalNow);
+        this._qualitySmoother.recordDrop(arrivalNow);
         return;
       }
 
@@ -365,24 +462,13 @@
       while (this._frameTimestamps.length && this._frameTimestamps[0] < cutoff) {
         this._frameTimestamps.shift();
       }
-      const dropCutoff = now - 5000;
-      while (this._dropTimestamps.length && this._dropTimestamps[0] < dropCutoff) {
-        this._dropTimestamps.shift();
-      }
-      const recentDrops = this._dropTimestamps.length;
-      const jitterMs = Math.round(this._jitterMs);
-      let quality = 'good';
-      if (recentDrops > 2 || jitterMs >= 65) {
-        quality = 'poor';
-      } else if (recentDrops > 0 || jitterMs >= 28) {
-        quality = 'fair';
-      }
+      const smoothed = this._qualitySmoother.evaluate(now);
       this.onStats({
         fps: this._frameTimestamps.length,
         latencyMs: Math.round(this._latencyMs),
-        jitterMs,
-        droppedFrames: recentDrops,
-        quality,
+        jitterMs: smoothed.avgJitterMs,
+        droppedFrames: smoothed.recentDrops,
+        quality: smoothed.quality,
         width: this.videoWidth,
         height: this.videoHeight,
         codec: this.codecString || '',
@@ -413,7 +499,7 @@
       this._lastPacketArrivalMs = 0;
       this._lastInterArrivalMs = 0;
       this._jitterMs = 0;
-      this._dropTimestamps = [];
+      this._qualitySmoother.reset();
       if (this.ctx && this.canvas.width && this.canvas.height) {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
       }
@@ -428,6 +514,7 @@
 
   global.AxiomDecoder = {
     AxiomVideoDecoder,
+    QualitySmoother,
     findAnnexBNalUnits,
     buildAvcCodecStringFromAnnexB,
   };

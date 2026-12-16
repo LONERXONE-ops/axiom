@@ -5,6 +5,8 @@ const path = require('path');
 const {
   app,
   BrowserWindow,
+  Menu,
+  Tray,
   ipcMain,
   clipboard,
   dialog,
@@ -20,8 +22,20 @@ const { ControlChannel } = require('./control');
 const { ClipboardSync } = require('./clipboard');
 const { FileTransferManager } = require('./files');
 const { WirelessManager } = require('./wireless');
+const {
+  WINDOW_PAD,
+  BASE_PHONE_W,
+  BASE_PHONE_H,
+  GUTTER_COLLAPSED_W,
+  clampScale,
+  computePhoneDimensions,
+  computeWindowBoundsForPhone,
+  extractPhoneOriginFromWindowBounds,
+  validatePhonePositionOnDisplays,
+} = require('./window-layout');
 
 let mainWindow = null;
+let tray = null;
 let settingsStore = null;
 let adbManager = null;
 let serverSession = null;
@@ -44,8 +58,26 @@ let activeSessionInfo = {
 let manualDisconnect = false;
 let transparencySupported = true;
 let windowDragState = null;
-let lastGutterSide = 'right';
 let pendingScreenOffOnFirstSession = false;
+
+const layoutState = {
+  phoneX: 0,
+  phoneY: 0,
+  phoneW: BASE_PHONE_W,
+  phoneH: BASE_PHONE_H,
+  canvasW: 0,
+  canvasH: 0,
+  gutterSide: 'right',
+  gutterW: GUTTER_COLLAPSED_W,
+  filesW: 0,
+  sideW: GUTTER_COLLAPSED_W,
+  bubblesOpen: false,
+  filesOpen: false,
+  connected: false,
+  streamWidth: 0,
+  streamHeight: 0,
+  scale: 1.0,
+};
 
 function sendToRenderer(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
@@ -89,10 +121,15 @@ function getDragIcon() {
   );
 }
 
-function getCurrentDisplayWorkArea() {
+function getDisplayWorkAreaForRect(rect) {
   try {
-    const disp = mainWindow && !mainWindow.isDestroyed()
-      ? screen.getDisplayMatching(mainWindow.getBounds())
+    const disp = rect
+      ? screen.getDisplayMatching({
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.max(1, Math.round(rect.width)),
+          height: Math.max(1, Math.round(rect.height)),
+        })
       : screen.getPrimaryDisplay();
     if (disp && disp.workArea) {
       return {
@@ -106,32 +143,194 @@ function getCurrentDisplayWorkArea() {
   return { x: 0, y: 0, width: 1440, height: 900 };
 }
 
-function clampBoundsToWorkArea(bounds, workArea) {
-  const maxW = Math.max(260, workArea.width - 16);
-  const maxH = Math.max(420, workArea.height - 16);
-  const width = Math.max(260, Math.min(maxW, Math.round(bounds.width)));
-  const height = Math.max(420, Math.min(maxH, Math.round(bounds.height)));
-  const minX = workArea.x;
-  const maxX = workArea.x + workArea.width - width;
-  const minY = workArea.y;
-  const maxY = workArea.y + workArea.height - height;
-  const x = Math.max(minX, Math.min(maxX, Math.round(bounds.x)));
-  const y = Math.max(minY, Math.min(maxY, Math.round(bounds.y)));
-  return { x, y, width, height };
+function getCurrentDisplayWorkArea() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return getDisplayWorkAreaForRect({
+      x: layoutState.phoneX,
+      y: layoutState.phoneY,
+      width: layoutState.phoneW,
+      height: layoutState.phoneH,
+    });
+  }
+  return getDisplayWorkAreaForRect(null);
 }
 
-function computePreferredGutterSide(bounds, workArea) {
-  const spaceRight = (workArea.x + workArea.width) - (bounds.x + bounds.width);
-  const spaceLeft = bounds.x - workArea.x;
-  // Flip to left when right side is tight near screen edge and left has more room
-  if (lastGutterSide === 'right') {
-    if (spaceRight < 96 && spaceLeft > spaceRight + 40) {
-      lastGutterSide = 'left';
-    }
-  } else if (spaceLeft < 96 && spaceRight > spaceLeft + 40) {
-    lastGutterSide = 'right';
+function clampPhoneOriginToWorkArea(phoneX, phoneY, phoneW, phoneH, workArea) {
+  const minX = workArea.x + WINDOW_PAD;
+  const maxX = Math.max(minX, workArea.x + workArea.width - phoneW - WINDOW_PAD);
+  const minY = workArea.y + WINDOW_PAD;
+  const maxY = Math.max(minY, workArea.y + workArea.height - phoneH - WINDOW_PAD);
+  return {
+    phoneX: Math.round(Math.max(minX, Math.min(maxX, phoneX))),
+    phoneY: Math.round(Math.max(minY, Math.min(maxY, phoneY))),
+  };
+}
+
+function getLayoutSnapshot() {
+  return {
+    ok: true,
+    phoneX: layoutState.phoneX,
+    phoneY: layoutState.phoneY,
+    phoneW: layoutState.phoneW,
+    phoneH: layoutState.phoneH,
+    canvasW: layoutState.canvasW,
+    canvasH: layoutState.canvasH,
+    gutterSide: layoutState.gutterSide,
+    gutterW: layoutState.gutterW,
+    filesW: layoutState.filesW,
+    sideW: layoutState.sideW,
+    bubblesOpen: layoutState.bubblesOpen,
+    filesOpen: layoutState.filesOpen,
+    scale: layoutState.scale,
+    transparent: transparencySupported,
+    width: layoutState.phoneW + layoutState.sideW + 2 * WINDOW_PAD,
+    height: layoutState.phoneH + 2 * WINDOW_PAD,
+  };
+}
+
+function applyWindowLayout(patch = {}) {
+  const prevPhoneW = layoutState.phoneW;
+  const prevPhoneH = layoutState.phoneH;
+
+  if (patch.connected !== undefined) layoutState.connected = Boolean(patch.connected);
+  if (patch.streamWidth !== undefined) layoutState.streamWidth = Number(patch.streamWidth) || 0;
+  if (patch.streamHeight !== undefined) layoutState.streamHeight = Number(patch.streamHeight) || 0;
+  if (patch.bubblesOpen !== undefined) layoutState.bubblesOpen = Boolean(patch.bubblesOpen);
+  if (patch.filesOpen !== undefined) layoutState.filesOpen = Boolean(patch.filesOpen);
+  if (patch.scale !== undefined) layoutState.scale = clampScale(patch.scale);
+
+  const workArea = getCurrentDisplayWorkArea();
+  const dims = computePhoneDimensions({
+    connected: layoutState.connected,
+    streamWidth: layoutState.streamWidth,
+    streamHeight: layoutState.streamHeight,
+    scale: layoutState.scale,
+    workArea,
+  });
+
+  layoutState.phoneW = dims.phoneW;
+  layoutState.phoneH = dims.phoneH;
+  layoutState.canvasW = dims.canvasW;
+  layoutState.canvasH = dims.canvasH;
+  layoutState.scale = dims.scale;
+
+  // Only re-clamp phone origin if the phone's own size changed (e.g. scaling or rotation),
+  // NEVER when only toggling bubbles or files — guaranteeing zero position jump!
+  const phoneSizeChanged = dims.phoneW !== prevPhoneW || dims.phoneH !== prevPhoneH;
+  if (phoneSizeChanged) {
+    const clampedOrigin = clampPhoneOriginToWorkArea(
+      layoutState.phoneX,
+      layoutState.phoneY,
+      layoutState.phoneW,
+      layoutState.phoneH,
+      workArea
+    );
+    layoutState.phoneX = clampedOrigin.phoneX;
+    layoutState.phoneY = clampedOrigin.phoneY;
   }
-  return lastGutterSide;
+
+  const nextBounds = computeWindowBoundsForPhone({
+    phoneX: layoutState.phoneX,
+    phoneY: layoutState.phoneY,
+    phoneW: layoutState.phoneW,
+    phoneH: layoutState.phoneH,
+    bubblesOpen: layoutState.bubblesOpen,
+    filesOpen: layoutState.filesOpen,
+    currentSide: layoutState.gutterSide,
+    workArea,
+  });
+
+  layoutState.gutterSide = nextBounds.gutterSide;
+  layoutState.gutterW = nextBounds.gutterW;
+  layoutState.filesW = nextBounds.filesW;
+  layoutState.sideW = nextBounds.sideW;
+
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFullScreen() && !mainWindow.isMaximized()) {
+    const cur = mainWindow.getBounds();
+    if (
+      cur.x !== nextBounds.x ||
+      cur.y !== nextBounds.y ||
+      cur.width !== nextBounds.width ||
+      cur.height !== nextBounds.height
+    ) {
+      mainWindow.setBounds(
+        {
+          x: nextBounds.x,
+          y: nextBounds.y,
+          width: nextBounds.width,
+          height: nextBounds.height,
+        },
+        false
+      );
+    }
+  }
+
+  if (patch.persistScale && settingsStore) {
+    settingsStore.update({ phoneScale: layoutState.scale });
+  }
+
+  return getLayoutSnapshot();
+}
+
+function getTrayIcon() {
+  const iconsDir = path.join(getResourcesBaseDir(), 'icons');
+  const candidates =
+    process.platform === 'win32'
+      ? [path.join(iconsDir, 'logo-cutout.png'), path.join(iconsDir, 'icon.ico'), path.join(iconsDir, 'icon.png')]
+      : [path.join(iconsDir, 'logo-cutout.png'), path.join(iconsDir, 'icon.png')];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      const img = nativeImage.createFromPath(p);
+      if (img && !img.isEmpty()) {
+        return img.resize({ width: 16, height: 16 });
+      }
+    }
+  }
+  return getDragIcon().resize({ width: 16, height: 16 });
+}
+
+function toggleWindowVisibility() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isVisible() && !mainWindow.isMinimized()) {
+    mainWindow.hide();
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  refreshTrayMenu();
+}
+
+function refreshTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  const visible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+  const menu = Menu.buildFromTemplate([
+    {
+      label: visible ? 'Hide AXIOM' : 'Show AXIOM',
+      click: () => toggleWindowVisibility(),
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit',
+      click: () => app.quit(),
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function createTray() {
+  if (tray && !tray.isDestroyed()) return;
+  try {
+    tray = new Tray(getTrayIcon());
+    tray.setToolTip('AXIOM');
+    tray.on('click', () => toggleWindowVisibility());
+    refreshTrayMenu();
+  } catch (err) {
+    console.warn('[Tray] Failed to create system tray:', err.message);
+  }
 }
 
 function detectTransparencySupport() {
@@ -153,28 +352,80 @@ function detectTransparencySupport() {
 
 function createWindow() {
   const settings = settingsStore.getAll();
-  const workArea = getCurrentDisplayWorkArea();
-  const initHeight = Math.min(600, Math.max(480, workArea.height - 120));
-  const initWidth = 342; // Compact phone cutout (~276px) + closer hovering logo gutter (~50px) + padding
-  const startX = workArea.x + Math.round((workArea.width - initWidth) / 2);
-  const startY = workArea.y + Math.round((workArea.height - initHeight) / 2);
+  const primaryWorkArea = getDisplayWorkAreaForRect(null);
+  const displays = (() => {
+    try {
+      return screen.getAllDisplays();
+    } catch (_) {
+      return [{ workArea: primaryWorkArea }];
+    }
+  })();
+
+  layoutState.scale = clampScale(settings.phoneScale);
+  layoutState.connected = false;
+  layoutState.streamWidth = 0;
+  layoutState.streamHeight = 0;
+  layoutState.bubblesOpen = false;
+  layoutState.filesOpen = false;
+
+  const initDims = computePhoneDimensions({
+    connected: false,
+    scale: layoutState.scale,
+    workArea: primaryWorkArea,
+  });
+  layoutState.phoneW = initDims.phoneW;
+  layoutState.phoneH = initDims.phoneH;
+  layoutState.canvasW = 0;
+  layoutState.canvasH = 0;
+
+  const validated = validatePhonePositionOnDisplays(
+    settings.windowPosition,
+    layoutState.phoneW,
+    layoutState.phoneH,
+    displays,
+    primaryWorkArea
+  );
+  layoutState.phoneX = validated.phoneX;
+  layoutState.phoneY = validated.phoneY;
+
+  const initialBounds = computeWindowBoundsForPhone({
+    phoneX: layoutState.phoneX,
+    phoneY: layoutState.phoneY,
+    phoneW: layoutState.phoneW,
+    phoneH: layoutState.phoneH,
+    bubblesOpen: false,
+    filesOpen: false,
+    currentSide: 'right',
+    workArea: validated.workArea,
+  });
+  layoutState.gutterSide = initialBounds.gutterSide;
+  layoutState.gutterW = initialBounds.gutterW;
+  layoutState.filesW = initialBounds.filesW;
+  layoutState.sideW = initialBounds.sideW;
 
   transparencySupported = detectTransparencySupport();
 
+  // On Windows, thickFrame: false + resizable: false + frame: false + transparent: true
+  // prevents DWM from painting a ghost white "AXIOM" caption bar or lighter corner frame
+  // during setBounds() while still allowing exact programmatic setBounds() resizing.
   const buildWindowOpts = (useTransparent) => ({
-    x: startX,
-    y: startY,
-    width: initWidth,
-    height: initHeight,
-    minWidth: 260,
-    minHeight: 420,
+    x: initialBounds.x,
+    y: initialBounds.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    minWidth: 200,
+    minHeight: 240,
     transparent: useTransparent,
     backgroundColor: useTransparent ? '#00000000' : '#000000',
     hasShadow: false,
+    roundedCorners: false,
     title: 'AXIOM',
     icon: getAppIcon(),
     frame: false,
-    resizable: true,
+    thickFrame: false,
+    resizable: false,
+    maximizable: false,
+    skipTaskbar: false,
     autoHideMenuBar: true,
     alwaysOnTop: Boolean(settings.alwaysOnTop),
     show: false,
@@ -217,22 +468,20 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
-    const wa = getCurrentDisplayWorkArea();
-    const side = computePreferredGutterSide(mainWindow.getBounds(), wa);
+    refreshTrayMenu();
     sendToRenderer('window:state-changed', {
       fullscreen: mainWindow.isFullScreen(),
       alwaysOnTop: mainWindow.isAlwaysOnTop(),
       transparent: transparencySupported,
-      gutterSide: side,
+      gutterSide: layoutState.gutterSide,
+      layout: getLayoutSnapshot(),
     });
   });
 
-  mainWindow.on('moved', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const wa = getCurrentDisplayWorkArea();
-    const side = computePreferredGutterSide(mainWindow.getBounds(), wa);
-    sendToRenderer('window:gutter-side', { gutterSide: side });
-  });
+  mainWindow.on('show', () => refreshTrayMenu());
+  mainWindow.on('hide', () => refreshTrayMenu());
+  mainWindow.on('minimize', () => refreshTrayMenu());
+  mainWindow.on('restore', () => refreshTrayMenu());
 
   mainWindow.on('focus', () => {
     if (clipboardSync) clipboardSync.setWindowFocused(true);
@@ -258,6 +507,7 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    refreshTrayMenu();
   });
 }
 
@@ -551,45 +801,13 @@ function registerServicesAndIpc() {
     return { ok: true, fullscreen: next };
   });
 
-  ipcMain.handle('window:set-layout-size', (_event, { width, height, anchorSide }) => {
+  ipcMain.handle('window:apply-layout', (_event, patch) => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
-    if (mainWindow.isFullScreen() || mainWindow.isMaximized()) {
-      return { ok: false, gutterSide: lastGutterSide };
-    }
-    const workArea = getCurrentDisplayWorkArea();
-    const cur = mainWindow.getBounds();
-    const nextW = Math.round(Number(width) || cur.width);
-    const nextH = Math.round(Number(height) || cur.height);
-
-    // When gutter is on the left, keep the phone (right side) visually anchored!
-    const side = anchorSide || lastGutterSide;
-    const rawX = side === 'left' ? cur.x + (cur.width - nextW) : cur.x;
-    const clamped = clampBoundsToWorkArea(
-      { x: rawX, y: cur.y, width: nextW, height: nextH },
-      workArea
-    );
-    mainWindow.setBounds(clamped, false);
-    const resolvedSide = computePreferredGutterSide(clamped, workArea);
-    return {
-      ok: true,
-      width: clamped.width,
-      height: clamped.height,
-      gutterSide: resolvedSide,
-      transparent: transparencySupported,
-    };
+    return applyWindowLayout(patch || {});
   });
 
   ipcMain.handle('window:get-bounds', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return { x: 0, y: 0, width: 446, height: 760, gutterSide: lastGutterSide, transparent: transparencySupported };
-    }
-    const b = mainWindow.getBounds();
-    const wa = getCurrentDisplayWorkArea();
-    return {
-      ...b,
-      gutterSide: computePreferredGutterSide(b, wa),
-      transparent: transparencySupported,
-    };
+    return getLayoutSnapshot();
   });
 
   ipcMain.on('window:set-ignore-mouse', (_event, ignore) => {
@@ -623,11 +841,37 @@ function registerServicesAndIpc() {
   });
 
   ipcMain.on('window:drag-end', () => {
+    const wasDragging = Boolean(windowDragState);
     windowDragState = null;
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const wa = getCurrentDisplayWorkArea();
-    const side = computePreferredGutterSide(mainWindow.getBounds(), wa);
-    sendToRenderer('window:gutter-side', { gutterSide: side });
+    if (!wasDragging || !mainWindow || mainWindow.isDestroyed()) return;
+
+    const cur = mainWindow.getBounds();
+    const origin = extractPhoneOriginFromWindowBounds(cur, layoutState.gutterSide, layoutState.sideW);
+    const wa = getDisplayWorkAreaForRect({
+      x: origin.phoneX,
+      y: origin.phoneY,
+      width: layoutState.phoneW,
+      height: layoutState.phoneH,
+    });
+    const clamped = clampPhoneOriginToWorkArea(
+      origin.phoneX,
+      origin.phoneY,
+      layoutState.phoneW,
+      layoutState.phoneH,
+      wa
+    );
+    layoutState.phoneX = clamped.phoneX;
+    layoutState.phoneY = clamped.phoneY;
+
+    if (settingsStore) {
+      settingsStore.update({
+        windowPosition: { x: layoutState.phoneX, y: layoutState.phoneY },
+      });
+    }
+
+    // Re-evaluate gutter side around the fixed phone origin (flips cleanly if parked near edge)
+    const snapshot = applyWindowLayout({});
+    sendToRenderer('window:layout-changed', snapshot);
   });
 
   ipcMain.on('window:minimize', () => mainWindow && mainWindow.minimize());
@@ -951,6 +1195,7 @@ function registerServicesAndIpc() {
 app.whenReady().then(() => {
   registerServicesAndIpc();
   createWindow();
+  createTray();
 
   adbManager.ensureServer().catch(() => {});
   adbManager.startWatching(2000);
@@ -958,6 +1203,9 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
     }
   });
 });
@@ -970,6 +1218,10 @@ app.on('before-quit', (event) => {
 
   (async () => {
     try {
+      if (tray && !tray.isDestroyed()) {
+        tray.destroy();
+        tray = null;
+      }
       if (adbManager) adbManager.stopWatching();
       if (wirelessManager) wirelessManager.stopAutoReconnect();
       if (serverSession && serverSession.active) {

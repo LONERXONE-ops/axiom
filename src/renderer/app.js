@@ -8,6 +8,7 @@
     phoneConnChip: document.getElementById('phone-conn-chip'),
     phoneConnText: document.getElementById('phone-conn-text'),
     stage: document.getElementById('stage'),
+    sideGutter: document.getElementById('side-gutter'),
     logoFloater: document.getElementById('logo-floater'),
     bubblesCluster: document.getElementById('bubbles-cluster'),
     bubConnect: document.getElementById('bub-connect'),
@@ -36,6 +37,8 @@
     hudFps: document.getElementById('hud-fps'),
     hudLatency: document.getElementById('hud-latency'),
     hudRes: document.getElementById('hud-res'),
+    scalePill: document.getElementById('scale-pill'),
+    scalePillText: document.getElementById('scale-pill-text'),
     screenOffBanner: document.getElementById('screen-off-banner'),
     btnWakeScreen: document.getElementById('btn-wake-screen'),
     wifiQualityHint: document.getElementById('wifi-quality-hint'),
@@ -75,6 +78,7 @@
     bubblesOpen: false,
     gutterSide: 'right',
     transparent: true,
+    phoneScale: 1.0,
     isDraggingWindow: false,
     ignoreMouse: false,
     lastAdbError: null,
@@ -93,12 +97,10 @@
     reconnecting: false,
   };
 
-  const GUTTER_COLLAPSED_W = 50;   // Closer compact hovering logo + gap
-  const GUTTER_EXPANDED_W = 216;   // Compact logo + bubbles + full transparent room for hover labels (never clips!)
-  const FILES_W = 296;             // Files panel + gap
-  const BASE_PHONE_W = 276;
-  const DEFAULT_PHONE_H = 590;
-  const WINDOW_PAD = 14;
+  const MIN_PHONE_SCALE = 0.65;
+  const MAX_PHONE_SCALE = 1.8;
+  let scalePersistTimer = null;
+  let scalePillTimer = null;
 
   function showToast(message, kind = 'info') {
     const toast = document.createElement('div');
@@ -151,7 +153,7 @@
   el.logoFloater.addEventListener('pointerenter', () => setClickThrough(false));
 
   // =========================================================================
-  // Dynamic Window Sizing (awaited IPC + ResizeObserver, zero fixed timeouts)
+  // Deterministic Main-Driven Window Layout (phone size & screen pos invariant)
   // =========================================================================
   function applyGutterSide(side) {
     const next = side === 'left' ? 'left' : 'right';
@@ -168,69 +170,122 @@
     }
   }
 
+  function applyLayoutSnapshot(layout) {
+    if (!layout || !layout.ok) return;
+    if (layout.transparent !== undefined) applyTransparencyMode(layout.transparent);
+    if (layout.gutterSide) applyGutterSide(layout.gutterSide);
+    if (typeof layout.scale === 'number') state.phoneScale = layout.scale;
+
+    if (layout.phoneW > 0 && layout.phoneH > 0) {
+      el.phoneCutout.style.width = `${layout.phoneW}px`;
+      el.phoneCutout.style.height = `${layout.phoneH}px`;
+    }
+    if (layout.gutterW > 0 && el.sideGutter) {
+      el.sideGutter.style.width = `${layout.gutterW}px`;
+    }
+    if (layout.canvasW > 0 && layout.canvasH > 0) {
+      el.canvas.style.width = `${layout.canvasW}px`;
+      el.canvas.style.height = `${layout.canvasH}px`;
+    }
+  }
+
   function fitCanvasToStage() {
     if (!state.session.connected) return;
-    const w = state.streamWidth || state.session.screenWidth || 9;
-    const h = state.streamHeight || state.session.screenHeight || 16;
+    const w = state.streamWidth || state.session.screenWidth || 0;
+    const h = state.streamHeight || state.session.screenHeight || 0;
+    if (!w || !h) return;
     const stageRect = el.stage.getBoundingClientRect();
     if (!stageRect.width || !stageRect.height) return;
 
-    const availH = Math.max(180, stageRect.height);
-    const maxW = Math.max(196, Math.round((availH * w) / h));
-    const displayH = Math.min(availH, Math.floor((maxW * h) / w));
-    const displayW = Math.max(1, Math.floor((displayH * w) / h));
+    const availW = Math.max(160, Math.floor(stageRect.width));
+    const availH = Math.max(160, Math.floor(stageRect.height));
+    const scale = Math.min(availW / w, availH / h);
+    const displayW = Math.max(1, Math.floor(w * scale));
+    const displayH = Math.max(1, Math.floor(h * scale));
 
     el.canvas.style.width = `${displayW}px`;
     el.canvas.style.height = `${displayH}px`;
-    el.phoneCutout.style.width = `${displayW + 3}px`;
   }
 
-  async function syncWindowLayout() {
-    const filesOpen = filesPanel.isOpen();
-    const gutterW = state.bubblesOpen ? GUTTER_EXPANDED_W : GUTTER_COLLAPSED_W;
-    const extraFiles = filesOpen ? FILES_W : 0;
+  async function syncWindowLayout(extra = {}) {
+    const res = await window.axiom.applyLayout({
+      connected: Boolean(state.session.connected),
+      streamWidth: state.streamWidth || state.session.screenWidth || 0,
+      streamHeight: state.streamHeight || state.session.screenHeight || 0,
+      bubblesOpen: state.bubblesOpen,
+      filesOpen: filesPanel.isOpen(),
+      scale: extra.scale !== undefined ? extra.scale : state.phoneScale,
+      persistScale: Boolean(extra.persistScale),
+    });
+    applyLayoutSnapshot(res);
+    return res;
+  }
 
-    if (!state.session.connected) {
-      const targetW = BASE_PHONE_W + gutterW + extraFiles + WINDOW_PAD;
-      const res = await window.axiom.setLayoutSize({
-        width: targetW,
-        height: DEFAULT_PHONE_H,
-        anchorSide: state.gutterSide,
-      });
-      if (res && res.gutterSide) applyGutterSide(res.gutterSide);
-      el.phoneCutout.style.width = `${BASE_PHONE_W}px`;
+  function showScaleFeedback(scale) {
+    if (!el.scalePill || !el.scalePillText) return;
+    el.scalePillText.textContent = `${Math.round(scale * 100)}%`;
+    el.scalePill.hidden = false;
+    clearTimeout(scalePillTimer);
+    scalePillTimer = setTimeout(() => {
+      el.scalePill.hidden = true;
+    }, 950);
+  }
+
+  function stepPhoneScale(deltaStep, immediatePersist = false) {
+    const next = Math.round(
+      Math.max(MIN_PHONE_SCALE, Math.min(MAX_PHONE_SCALE, state.phoneScale + deltaStep)) * 100
+    ) / 100;
+    if (next === state.phoneScale && !immediatePersist) {
+      showScaleFeedback(next);
       return;
     }
-
-    const w = state.streamWidth || state.session.screenWidth || 9;
-    const h = state.streamHeight || state.session.screenHeight || 16;
-    const isLandscape = w > h;
-
-    const bounds = await window.axiom.getWindowBounds();
-    const targetH = isLandscape
-      ? Math.min(390, Math.max(300, Math.round((bounds.height || DEFAULT_PHONE_H) * 0.6)))
-      : Math.max(480, Math.min(620, bounds.height || DEFAULT_PHONE_H));
-    const innerStageH = targetH - 30;
-    const phoneW = Math.max(196, Math.round((innerStageH * w) / h));
-    const targetW = phoneW + gutterW + extraFiles + WINDOW_PAD;
-
-    const res = await window.axiom.setLayoutSize({
-      width: targetW,
-      height: targetH,
-      anchorSide: state.gutterSide,
-    });
-    if (res && res.gutterSide) applyGutterSide(res.gutterSide);
-    requestAnimationFrame(() => fitCanvasToStage());
+    state.phoneScale = next;
+    showScaleFeedback(next);
+    syncWindowLayout({ scale: next, persistScale: immediatePersist });
+    if (!immediatePersist) {
+      clearTimeout(scalePersistTimer);
+      scalePersistTimer = setTimeout(() => {
+        syncWindowLayout({ scale: state.phoneScale, persistScale: true });
+      }, 260);
+    }
   }
 
-  const stageResizeObserver = new ResizeObserver(() => {
-    requestAnimationFrame(() => fitCanvasToStage());
+  // Ctrl/Cmd + Scroll wheel scales the phone cutout smoothly and remembers scale
+  window.addEventListener(
+    'wheel',
+    (e) => {
+      if (!(e.ctrlKey || e.metaKey) || isAnyModalOpen()) return;
+      if (!e.target.closest('#phone-cutout') && !e.target.closest('#logo-floater')) return;
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      stepPhoneScale(e.deltaY < 0 ? 0.05 : -0.05);
+    },
+    { passive: false }
+  );
+
+  // Ctrl/Cmd + 0 resets phone scale to 100%
+  window.addEventListener('keydown', (e) => {
+    const isMac = window.axiom && window.axiom.platform === 'darwin';
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    if (!mod || e.altKey || e.key !== '0' || isAnyModalOpen()) return;
+    const tag = document.activeElement ? document.activeElement.tagName : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    e.preventDefault();
+    state.phoneScale = 1.0;
+    showScaleFeedback(1.0);
+    syncWindowLayout({ scale: 1.0, persistScale: true });
   });
-  stageResizeObserver.observe(el.stage);
 
   // =========================================================================
   // Hovering Logo Drag vs. Click-to-Toggle Bubbles + Phone Bezel Drag
   // =========================================================================
+  function syncBubbleTabIndex() {
+    const buttons = el.bubblesCluster.querySelectorAll('.bubble-btn');
+    for (const btn of buttons) {
+      btn.setAttribute('tabindex', state.bubblesOpen ? '0' : '-1');
+    }
+  }
+
   function setBubblesOpen(open) {
     const next = Boolean(open);
     if (state.bubblesOpen === next) return;
@@ -238,6 +293,7 @@
     el.app.classList.toggle('is-bubbles-open', next);
     el.logoFloater.setAttribute('aria-expanded', String(next));
     el.bubblesCluster.setAttribute('aria-hidden', String(!next));
+    syncBubbleTabIndex();
     syncWindowLayout();
   }
 
@@ -1399,9 +1455,12 @@
     }
   });
 
-  window.axiom.onWindowState(({ alwaysOnTop, transparent, gutterSide }) => {
-    if (transparent !== undefined) applyTransparencyMode(transparent);
-    if (gutterSide) applyGutterSide(gutterSide);
+  window.axiom.onWindowState(({ alwaysOnTop, transparent, gutterSide, layout }) => {
+    if (layout) applyLayoutSnapshot(layout);
+    else {
+      if (transparent !== undefined) applyTransparencyMode(transparent);
+      if (gutterSide) applyGutterSide(gutterSide);
+    }
     if (alwaysOnTop !== undefined && state.settings) {
       state.settings.alwaysOnTop = Boolean(alwaysOnTop);
       applySettings(state.settings);
@@ -1409,8 +1468,8 @@
     requestAnimationFrame(() => fitCanvasToStage());
   });
 
-  window.axiom.onGutterSide(({ gutterSide }) => {
-    if (gutterSide) applyGutterSide(gutterSide);
+  window.axiom.onLayoutChanged((layout) => {
+    applyLayoutSnapshot(layout);
   });
 
   async function boot() {
@@ -1419,12 +1478,15 @@
       window.axiom.getSessionState(),
       window.axiom.getWindowBounds(),
     ]);
+    if (settings && typeof settings.phoneScale === 'number') {
+      state.phoneScale = settings.phoneScale;
+    }
     if (bounds) {
-      if (bounds.transparent !== undefined) applyTransparencyMode(bounds.transparent);
-      if (bounds.gutterSide) applyGutterSide(bounds.gutterSide);
+      applyLayoutSnapshot(bounds);
     }
     state.session = session;
     applySettings(settings);
+    syncBubbleTabIndex();
     await refreshDevices();
     await syncWindowLayout();
 

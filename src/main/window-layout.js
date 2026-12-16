@@ -1,0 +1,249 @@
+'use strict';
+
+/**
+ * Pure, deterministic window geometry & display validation math for AXIOM.
+ *
+ * Core invariant:
+ *   Opening/closing bubbles or the Phone Files panel NEVER rescales the phone
+ *   and NEVER moves the phone's on-screen (phoneX, phoneY, phoneW, phoneH) rect.
+ *   Only the transparent side gutter grows/shrinks on the side away from the
+ *   nearest screen edge, and window (x, y, width, height) adjusts around the
+ *   fixed phone rect so the phone stays pixel-identical.
+ */
+
+const WINDOW_PAD = 6;
+const BEZEL_H = 15;
+const PHONE_BORDER = 2; // 1px border on each side of .phone-cutout
+const BASE_PHONE_W = 276;
+const BASE_PHONE_H = 576;
+const MIN_SCALE = 0.65;
+const MAX_SCALE = 1.8;
+
+const GUTTER_COLLAPSED_W = 50; // 8px gap + 36px hovering logo + 6px outer breathing room
+const GUTTER_EXPANDED_W = 204; // 8px gap + 36px logo + 7px gap + 65px 2-col bubbles + 88px label room
+const FILES_PANEL_W = 296;     // 8px gap + 288px files panel
+
+function clampScale(scale) {
+  const n = Number(scale);
+  if (!Number.isFinite(n)) return 1.0;
+  const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, n));
+  return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * Computes the exact phone cutout outer dimensions (phoneW, phoneH) and canvas
+ * dimensions (canvasW, canvasH). Notice this NEVER depends on bubblesOpen,
+ * filesOpen, or gutterSide — so toggling UI controls can never rescale the phone.
+ */
+function computePhoneDimensions({
+  connected = false,
+  streamWidth = 0,
+  streamHeight = 0,
+  scale = 1.0,
+  workArea = { x: 0, y: 0, width: 1440, height: 900 },
+}) {
+  const s = clampScale(scale);
+  const maxPhoneH = Math.max(260, workArea.height - 2 * WINDOW_PAD - 8);
+  const maxPhoneW = Math.max(196, workArea.width - 2 * WINDOW_PAD - GUTTER_COLLAPSED_W - 8);
+
+  if (!connected || !streamWidth || !streamHeight) {
+    let phoneH = Math.min(maxPhoneH, Math.max(360, Math.round(BASE_PHONE_H * s)));
+    let phoneW = Math.min(maxPhoneW, Math.max(210, Math.round(BASE_PHONE_W * s)));
+    return { phoneW, phoneH, canvasW: 0, canvasH: 0, scale: s };
+  }
+
+  const isLandscape = streamWidth > streamHeight;
+  const baseH = isLandscape ? Math.round(BASE_PHONE_H * 0.6) : BASE_PHONE_H;
+  const targetPhoneH = Math.min(maxPhoneH, Math.max(240, Math.round(baseH * s)));
+  const stageH = Math.max(160, targetPhoneH - BEZEL_H - PHONE_BORDER);
+
+  let canvasH = stageH;
+  let canvasW = Math.max(160, Math.round((canvasH * streamWidth) / streamHeight));
+
+  if (canvasW + PHONE_BORDER > maxPhoneW) {
+    canvasW = Math.max(160, maxPhoneW - PHONE_BORDER);
+    canvasH = Math.max(160, Math.round((canvasW * streamHeight) / streamWidth));
+  }
+
+  const phoneW = canvasW + PHONE_BORDER;
+  const phoneH = canvasH + BEZEL_H + PHONE_BORDER;
+  return { phoneW, phoneH, canvasW, canvasH, scale: s };
+}
+
+/**
+ * Chooses which side of the fixed phone rect ('right' | 'left') should host the
+ * transparent gutter/bubbles/files so they expand away from the nearest screen edge.
+ */
+function chooseGutterSide({
+  phoneX,
+  phoneW,
+  sideW,
+  currentSide = 'right',
+  workArea = { x: 0, y: 0, width: 1440, height: 900 },
+}) {
+  const spaceRight = workArea.x + workArea.width - (phoneX + phoneW + WINDOW_PAD);
+  const spaceLeft = phoneX - WINDOW_PAD - workArea.x;
+  const needed = Math.max(GUTTER_COLLAPSED_W, sideW);
+
+  if (currentSide === 'left') {
+    if (spaceLeft >= needed) return 'left';
+    if (spaceRight >= needed || spaceRight > spaceLeft) return 'right';
+    return 'left';
+  }
+
+  if (spaceRight >= needed) return 'right';
+  if (spaceLeft >= needed || spaceLeft > spaceRight) return 'left';
+  return 'right';
+}
+
+/**
+ * Computes exact BrowserWindow bounds around a FIXED phone rect (phoneX, phoneY, phoneW, phoneH).
+ * Guarantees that the phone's on-screen coordinates remain pixel-identical regardless of
+ * bubblesOpen, filesOpen, or gutterSide flips.
+ */
+function computeWindowBoundsForPhone({
+  phoneX,
+  phoneY,
+  phoneW,
+  phoneH,
+  bubblesOpen = false,
+  filesOpen = false,
+  currentSide = 'right',
+  workArea = { x: 0, y: 0, width: 1440, height: 900 },
+}) {
+  const gutterW = bubblesOpen ? GUTTER_EXPANDED_W : GUTTER_COLLAPSED_W;
+  const filesW = filesOpen ? FILES_PANEL_W : 0;
+  const sideW = gutterW + filesW;
+
+  const gutterSide = chooseGutterSide({
+    phoneX,
+    phoneW,
+    sideW,
+    currentSide,
+    workArea,
+  });
+
+  const width = Math.round(phoneW + sideW + 2 * WINDOW_PAD);
+  const height = Math.round(phoneH + 2 * WINDOW_PAD);
+  const x = Math.round(
+    gutterSide === 'left' ? phoneX - WINDOW_PAD - sideW : phoneX - WINDOW_PAD
+  );
+  const y = Math.round(phoneY - WINDOW_PAD);
+
+  return {
+    x,
+    y,
+    width,
+    height,
+    gutterSide,
+    gutterW,
+    filesW,
+    sideW,
+    phoneRect: {
+      x: Math.round(phoneX),
+      y: Math.round(phoneY),
+      width: Math.round(phoneW),
+      height: Math.round(phoneH),
+    },
+  };
+}
+
+/**
+ * Inverse mapping: recovers the phone cutout's exact on-screen (phoneX, phoneY)
+ * from BrowserWindow bounds and current gutter configuration.
+ */
+function extractPhoneOriginFromWindowBounds(winBounds, gutterSide, sideW) {
+  const phoneX =
+    gutterSide === 'left'
+      ? Math.round(winBounds.x + WINDOW_PAD + sideW)
+      : Math.round(winBounds.x + WINDOW_PAD);
+  const phoneY = Math.round(winBounds.y + WINDOW_PAD);
+  return { phoneX, phoneY };
+}
+
+/**
+ * Validates a persisted phone origin (x, y) against all currently connected displays.
+ * If the saved position is still visible on a connected display, clamps gently inside
+ * that display's workArea; otherwise centers on primaryWorkArea.
+ */
+function validatePhonePositionOnDisplays(
+  savedPos,
+  phoneW,
+  phoneH,
+  displays = [],
+  primaryWorkArea = { x: 0, y: 0, width: 1440, height: 900 }
+) {
+  const minVisible = 80;
+
+  if (
+    savedPos &&
+    typeof savedPos.x === 'number' &&
+    typeof savedPos.y === 'number' &&
+    Number.isFinite(savedPos.x) &&
+    Number.isFinite(savedPos.y)
+  ) {
+    let bestDisplay = null;
+    let bestOverlap = 0;
+
+    for (const disp of displays) {
+      const wa = disp && disp.workArea;
+      if (!wa) continue;
+      const overlapX = Math.max(
+        0,
+        Math.min(savedPos.x + phoneW, wa.x + wa.width) - Math.max(savedPos.x, wa.x)
+      );
+      const overlapY = Math.max(
+        0,
+        Math.min(savedPos.y + phoneH, wa.y + wa.height) - Math.max(savedPos.y, wa.y)
+      );
+      const area = overlapX * overlapY;
+      if (overlapX >= minVisible && overlapY >= minVisible && area > bestOverlap) {
+        bestOverlap = area;
+        bestDisplay = wa;
+      }
+    }
+
+    if (bestDisplay) {
+      const minX = bestDisplay.x + WINDOW_PAD;
+      const maxX = Math.max(minX, bestDisplay.x + bestDisplay.width - phoneW - WINDOW_PAD);
+      const minY = bestDisplay.y + WINDOW_PAD;
+      const maxY = Math.max(minY, bestDisplay.y + bestDisplay.height - phoneH - WINDOW_PAD);
+      return {
+        phoneX: Math.round(Math.max(minX, Math.min(maxX, savedPos.x))),
+        phoneY: Math.round(Math.max(minY, Math.min(maxY, savedPos.y))),
+        workArea: bestDisplay,
+        restored: true,
+      };
+    }
+  }
+
+  const totalW = phoneW + GUTTER_COLLAPSED_W + 2 * WINDOW_PAD;
+  const totalH = phoneH + 2 * WINDOW_PAD;
+  const centeredWinX = primaryWorkArea.x + Math.round((primaryWorkArea.width - totalW) / 2);
+  const centeredWinY = primaryWorkArea.y + Math.round((primaryWorkArea.height - totalH) / 2);
+  return {
+    phoneX: centeredWinX + WINDOW_PAD,
+    phoneY: centeredWinY + WINDOW_PAD,
+    workArea: primaryWorkArea,
+    restored: false,
+  };
+}
+
+module.exports = {
+  WINDOW_PAD,
+  BEZEL_H,
+  PHONE_BORDER,
+  BASE_PHONE_W,
+  BASE_PHONE_H,
+  MIN_SCALE,
+  MAX_SCALE,
+  GUTTER_COLLAPSED_W,
+  GUTTER_EXPANDED_W,
+  FILES_PANEL_W,
+  clampScale,
+  computePhoneDimensions,
+  chooseGutterSide,
+  computeWindowBoundsForPhone,
+  extractPhoneOriginFromWindowBounds,
+  validatePhonePositionOnDisplays,
+};
