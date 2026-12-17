@@ -47,11 +47,18 @@ contextBridge.exposeInMainWorld('axiom', {
 
   // File transfer & browser (M6)
   listFiles: (remotePath) => ipcRenderer.invoke('files:list', remotePath),
+  listRecentPhotos: (limit) => ipcRenderer.invoke('files:recent-photos', limit),
+  getPhotoThumbnail: (remotePath) => ipcRenderer.invoke('files:photo-thumb', remotePath),
+  prefetchFile: (remotePath) => ipcRenderer.invoke('files:prefetch', remotePath),
+  copyPhoneImage: (remotePath) => ipcRenderer.invoke('files:copy-image', remotePath),
   pushFiles: (localPaths, targetFolder) =>
     ipcRenderer.invoke('files:push', { localPaths, targetFolder }),
+  pushBuffer: (filename, data, targetFolder) =>
+    ipcRenderer.invoke('files:push-buffer', { filename, data, targetFolder }),
   installApk: (localPath) => ipcRenderer.invoke('files:install-apk', localPath),
   downloadFile: (remotePath, isDir) =>
     ipcRenderer.invoke('files:download', { remotePath, isDir }),
+  startDragOutNow: (remotePath) => ipcRenderer.sendSync('files:drag-out-sync', remotePath),
   startDragOut: (remotePath) => ipcRenderer.invoke('files:drag-out', remotePath),
   cancelTransfer: (transferId) => ipcRenderer.invoke('files:cancel', transferId),
   getPathForFile: (file) => {

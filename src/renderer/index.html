@@ -144,6 +144,13 @@
                 <p id="drop-target-label" class="drop-sub">/sdcard/Download</p>
               </div>
             </div>
+            <!-- In-Phone Transfer Progress Pill (PC -> Phone drag-drop feedback without opening sidebar) -->
+            <div id="transfer-pill" class="stage-pill stage-pill-transfer" hidden aria-live="polite">
+              <span id="transfer-pill-text">Sending…</span>
+              <span id="transfer-pill-pct" class="tabular">0%</span>
+              <button type="button" id="transfer-pill-cancel" class="pill-cancel-btn" aria-label="Cancel transfer">×</button>
+            </div>
+
             <!-- In-Phone Notifications / Toasts (anchored cleanly inside phone screen) -->
             <div id="toast-container" class="toast-container" aria-live="polite"></div>
           </div>
@@ -283,17 +290,17 @@
           </div>
         </aside>
 
-        <!-- Collapsible Phone Files Panel (M6 — opens beside gutter, never covers phone screen) -->
-        <aside id="files-panel" class="files-panel interactive-hit" aria-label="Phone Files" aria-hidden="true">
+        <!-- Collapsible Phone Media & Files Panel (M6 — Photos grid + Files browser, instant drag-out) -->
+        <aside id="files-panel" class="files-panel interactive-hit" aria-label="Phone Photos & Files" aria-hidden="true">
           <div class="files-header">
-            <h2 class="files-title">Phone Files</h2>
+            <h2 class="files-title">Phone Media</h2>
             <div class="files-header-actions">
-              <button type="button" id="files-refresh" class="icon-btn icon-btn-sm" title="Refresh folder" aria-label="Refresh folder">
+              <button type="button" id="files-refresh" class="icon-btn icon-btn-sm" title="Refresh" aria-label="Refresh">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
                   <path d="M16 10a6 6 0 1 1-1.6-4.1M16 4v3.2h-3.2" />
                 </svg>
               </button>
-              <button type="button" id="files-close" class="icon-btn icon-btn-sm" title="Close panel" aria-label="Close Phone Files">
+              <button type="button" id="files-close" class="icon-btn icon-btn-sm" title="Close panel" aria-label="Close Phone Media">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
                   <path d="M5 5l10 10M15 5 5 15" />
                 </svg>
@@ -301,23 +308,35 @@
             </div>
           </div>
 
-          <div class="files-controls">
-            <label for="files-sort" class="sr-only">Sort files by</label>
-            <select id="files-sort" class="select-sm">
-              <option value="name">Sort: Name</option>
-              <option value="date">Sort: Date</option>
-              <option value="size">Sort: Size</option>
-            </select>
-            <button type="button" id="files-sort-dir" class="btn btn-secondary btn-xs" aria-label="Sort order: ascending">
-              Asc
-            </button>
+          <!-- 2-Tab Segmented Switch: Photos (Gallery Grid) | Files (Storage Browser) -->
+          <div class="files-tabs-wrap">
+            <div class="files-tabs" role="tablist" aria-label="Media view">
+              <button type="button" id="tab-photos" class="files-tab is-active" role="tab" aria-selected="true" data-files-tab="photos">Photos</button>
+              <button type="button" id="tab-files" class="files-tab" role="tab" aria-selected="false" data-files-tab="files">Files</button>
+            </div>
           </div>
 
-          <nav id="files-breadcrumbs" class="files-breadcrumbs" aria-label="Current folder path"></nav>
+          <div id="files-browser-bar" hidden>
+            <div class="files-controls">
+              <label for="files-sort" class="sr-only">Sort files by</label>
+              <select id="files-sort" class="select-sm">
+                <option value="name">Sort: Name</option>
+                <option value="date">Sort: Date</option>
+                <option value="size">Sort: Size</option>
+              </select>
+              <button type="button" id="files-sort-dir" class="btn btn-secondary btn-xs" aria-label="Sort order: ascending">
+                Asc
+              </button>
+            </div>
 
-          <div id="files-list" class="files-list" role="list"></div>
+            <nav id="files-breadcrumbs" class="files-breadcrumbs" aria-label="Current folder path"></nav>
+          </div>
 
-          <div class="files-hint">Drag any file out to your desktop, or click Download.</div>
+          <div id="photos-grid" class="photos-grid" role="list" aria-label="Recent phone photos"></div>
+
+          <div id="files-list" class="files-list" role="list" hidden></div>
+
+          <div id="files-hint" class="files-hint">Drag any photo directly to Chrome, apps, or Desktop · Drop PC files onto the phone to send.</div>
 
           <div id="transfers-tray" class="transfers-tray" hidden aria-live="polite"></div>
         </aside>

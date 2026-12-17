@@ -41,7 +41,12 @@ const {
   serializeRotateDevice,
 } = require('../src/main/control');
 const { ClipboardSync } = require('../src/main/clipboard');
-const { parseLsOutput, normalizeRemotePath } = require('../src/main/files');
+const {
+  FileTransferManager,
+  parseLsOutput,
+  parseMediaStorePhotos,
+  normalizeRemotePath,
+} = require('../src/main/files');
 const { parseDeviceIpFromRoute, parseMdnsServices } = require('../src/main/wireless');
 const { SettingsStore, PRESETS } = require('../src/main/settings');
 const {
@@ -1114,4 +1119,48 @@ test('UI5: Bubbles have aria-labels, visible labels, fixed group order, gear Set
   assert.match(mainJs, /nativeTheme\.themeSource\s*=\s*'dark'/);
   assert.match(mainJs, /Menu\.setApplicationMenu\(null\)/);
   assert.match(mainJs, /backgroundMaterial:\s*'none'/);
+});
+
+test('M6+: MediaStore photo parser, PC->Phone MediaStore scan, and instant cached drag-out wiring', async () => {
+  const sampleMediaStore = [
+    'Row: 0 _data=/storage/emulated/0/DCIM/Camera/My Cat Photo.jpg, _display_name=My Cat Photo.jpg, date_modified=1797517000, _size=1428590',
+    'Row: 1 _data=/storage/emulated/0/Pictures/Screenshots/Shot 1.png, _display_name=Shot 1.png, date_modified=1797516000, _size=384210',
+    'Row: 2 _data=/storage/emulated/0/Download/readme.txt, _display_name=readme.txt, date_modified=1797515000, _size=120',
+  ].join('\n');
+
+  const photos = parseMediaStorePhotos(sampleMediaStore, 10);
+  assert.equal(photos.length, 2);
+  assert.equal(photos[0].name, 'My Cat Photo.jpg');
+  assert.equal(photos[0].path, '/storage/emulated/0/DCIM/Camera/My Cat Photo.jpg');
+  assert.equal(photos[0].size, 1428590);
+  assert.equal(photos[1].name, 'Shot 1.png');
+
+  // Verify pushItems triggers Android MediaStore scan so pushed photos show up immediately in Gallery
+  const shellCmds = [];
+  const mockAdb = {
+    shell: async (_serial, cmd) => {
+      shellCmds.push(cmd);
+      return '';
+    },
+    push: async () => {},
+    pull: async () => {},
+  };
+  const fm = new FileTransferManager(mockAdb);
+  const res = await fm.pushItems('SER1', ['C:\\fake\\pic.jpg'], '/sdcard/Download');
+  assert.equal(res[0].ok, true);
+  assert.ok(
+    shellCmds.some((c) => c.includes('content call --uri content://media --method scan_file') && c.includes('/sdcard/Download/pic.jpg')),
+    'Expected MediaStore scan command after pushing image'
+  );
+
+  // Verify Photos grid tab, instant sync drag-out, and copy-image wiring exist
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const preloadJs = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  assert.ok(html.includes('id="photos-grid"') && html.includes('id="transfer-pill"'));
+  assert.match(mainJs, /files:drag-out-sync/);
+  assert.match(mainJs, /files:recent-photos/);
+  assert.match(mainJs, /files:copy-image/);
+  assert.match(preloadJs, /startDragOutNow/);
+  assert.match(preloadJs, /copyPhoneImage/);
 });

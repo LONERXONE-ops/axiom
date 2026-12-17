@@ -41,6 +41,10 @@
     hudRes: document.getElementById('hud-res'),
     scalePill: document.getElementById('scale-pill'),
     scalePillText: document.getElementById('scale-pill-text'),
+    transferPill: document.getElementById('transfer-pill'),
+    transferPillText: document.getElementById('transfer-pill-text'),
+    transferPillPct: document.getElementById('transfer-pill-pct'),
+    transferPillCancel: document.getElementById('transfer-pill-cancel'),
     wifiQualityHint: document.getElementById('wifi-quality-hint'),
     reconnectBanner: document.getElementById('reconnect-banner'),
     reconnectTitle: document.getElementById('reconnect-title'),
@@ -49,10 +53,15 @@
     filesPanel: document.getElementById('files-panel'),
     filesRefresh: document.getElementById('files-refresh'),
     filesClose: document.getElementById('files-close'),
+    tabPhotos: document.getElementById('tab-photos'),
+    tabFiles: document.getElementById('tab-files'),
+    filesBrowserBar: document.getElementById('files-browser-bar'),
     filesSort: document.getElementById('files-sort'),
     filesSortDir: document.getElementById('files-sort-dir'),
     filesBreadcrumbs: document.getElementById('files-breadcrumbs'),
+    photosGrid: document.getElementById('photos-grid'),
     filesList: document.getElementById('files-list'),
+    filesHint: document.getElementById('files-hint'),
     transfersTray: document.getElementById('transfers-tray'),
     settingsPanel: document.getElementById('settings-panel'),
     onboardingModal: document.getElementById('onboarding-modal'),
@@ -456,10 +465,15 @@
       toggleBtn: el.bubFiles,
       refreshBtn: el.filesRefresh,
       closeBtn: el.filesClose,
+      tabPhotos: el.tabPhotos,
+      tabFiles: el.tabFiles,
+      browserBar: el.filesBrowserBar,
       sortSelect: el.filesSort,
       sortDirBtn: el.filesSortDir,
       breadcrumbs: el.filesBreadcrumbs,
+      photosGrid: el.photosGrid,
       list: el.filesList,
+      hint: el.filesHint,
       transfers: el.transfersTray,
     },
     {
@@ -1291,11 +1305,26 @@
   }
 
   let dragDepth = 0;
+  let activeTransferPillId = null;
+  if (el.transferPillCancel) {
+    el.transferPillCancel.addEventListener('click', () => {
+      if (activeTransferPillId) window.axiom.cancelTransfer(activeTransferPillId);
+    });
+  }
+
   window.addEventListener('dragenter', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     e.preventDefault();
+    setClickThrough(false);
     dragDepth++;
-    if (state.session.connected) el.dropOverlay.hidden = false;
+    if (state.session.connected) {
+      const targetDir =
+        e.target && e.target.closest && e.target.closest('#files-panel') && filesPanel.activeTab === 'files'
+          ? filesPanel.currentPath
+          : (state.settings && state.settings.pushFolder) || '/sdcard/Download';
+      el.dropTargetLabel.textContent = targetDir;
+      el.dropOverlay.hidden = false;
+    }
   });
   window.addEventListener('dragover', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
@@ -1316,25 +1345,45 @@
       showToast('Connect a phone before dropping files.', 'error');
       return;
     }
-    const droppedFiles = Array.from(e.dataTransfer.files)
-      .map((f) => ({ name: f.name, path: window.axiom.getPathForFile(f) }))
-      .filter((f) => Boolean(f.path));
-    if (droppedFiles.length === 0) return;
 
+    const droppedRaw = Array.from(e.dataTransfer.files);
     const regularPaths = [];
+    const blobFiles = [];
     const apkFiles = [];
-    for (const f of droppedFiles) {
-      if (f.name.toLowerCase().endsWith('.apk')) apkFiles.push(f);
-      else regularPaths.push(f.path);
+
+    for (const f of droppedRaw) {
+      const p = window.axiom.getPathForFile(f);
+      if (p) {
+        if (f.name.toLowerCase().endsWith('.apk')) apkFiles.push({ name: f.name, path: p });
+        else regularPaths.push(p);
+      } else {
+        blobFiles.push(f);
+      }
     }
 
-    if (!filesPanel.isOpen()) filesPanel.setOpen(true);
-    const targetFolder = (state.settings && state.settings.pushFolder) || '/sdcard/Download';
+    const droppedOnFilesList =
+      Boolean(e.target && e.target.closest && e.target.closest('#files-panel') && filesPanel.activeTab === 'files');
+    const targetFolder = droppedOnFilesList
+      ? filesPanel.currentPath
+      : (state.settings && state.settings.pushFolder) || '/sdcard/Download';
 
     if (regularPaths.length > 0) {
       window.axiom.pushFiles(regularPaths, targetFolder).then((res) => {
         if (!res.ok && res.error) showToast(res.error, 'error');
       });
+    }
+    for (const blob of blobFiles) {
+      try {
+        const arrBuf = await blob.arrayBuffer();
+        const res = await window.axiom.pushBuffer(
+          blob.name || `image-${Date.now()}.png`,
+          new Uint8Array(arrBuf),
+          targetFolder
+        );
+        if (!res.ok && res.error) showToast(res.error, 'error');
+      } catch (err) {
+        showToast(err.message || 'Could not send dropped file.', 'error');
+      }
     }
     for (const apk of apkFiles) {
       const choice = await promptApkAction(apk.path, apk.name);
@@ -1473,7 +1522,28 @@
     state.session.displayPowerOn = Boolean(on);
     updateUI();
   });
-  window.axiom.onTransferUpdate((update) => filesPanel.handleTransferUpdate(update));
+  window.axiom.onTransferUpdate((update) => {
+    filesPanel.handleTransferUpdate(update);
+    // Show sleek in-phone transfer progress pill when pushing/pulling without sidebar open
+    if (!el.transferPill || !update) return;
+    if (update.status === 'running') {
+      activeTransferPillId = update.id;
+      const verb = update.type === 'push' ? 'Sending' : update.type === 'install' ? 'Installing' : 'Pulling';
+      el.transferPillText.textContent = `${verb} ${update.name}`;
+      el.transferPillPct.textContent = `${Math.round(update.percent || 0)}%`;
+      el.transferPill.hidden = false;
+    } else if (activeTransferPillId === update.id || !filesPanel.isOpen()) {
+      if (activeTransferPillId === update.id) {
+        activeTransferPillId = null;
+        el.transferPill.hidden = true;
+      }
+      if (update.status === 'completed' && update.type === 'push') {
+        showToast(`Sent ${update.name} to phone`, 'success');
+      } else if (update.status === 'error' && update.error) {
+        showToast(update.error, 'error');
+      }
+    }
+  });
 
   window.axiom.onWirelessReconnect((status) => {
     if (status.status === 'reconnecting') {

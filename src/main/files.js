@@ -80,12 +80,71 @@ function parseLsOutput(stdout, parentDir) {
   return entries;
 }
 
+const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif', '.bmp']);
+const MEDIA_EXTENSIONS = new Set([
+  ...IMAGE_EXTENSIONS,
+  '.mp4',
+  '.mov',
+  '.mkv',
+  '.webm',
+  '.3gp',
+  '.mp3',
+  '.m4a',
+  '.wav',
+  '.ogg',
+  '.flac',
+]);
+
+/**
+ * Parses `adb shell content query --uri content://media/external/images/media` output.
+ * Handles commas/spaces inside filenames safely by matching key=value column boundaries.
+ */
+function parseMediaStorePhotos(stdout, limit = 36) {
+  const lines = String(stdout || '').split(/\r?\n/);
+  const photos = [];
+  const seen = new Set();
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith('Row:')) continue;
+
+    const dataMatch = line.match(/_data=([^,]+?)(?:,\s*(?:_display_name|date_modified|_size)=|$)/);
+    const nameMatch = line.match(/_display_name=([^,]+?)(?:,\s*(?:_data|date_modified|_size)=|$)/);
+    const modMatch = line.match(/date_modified=(\d+)/);
+    const sizeMatch = line.match(/_size=(\d+)/);
+
+    const remotePath = dataMatch ? normalizeRemotePath(dataMatch[1].trim()) : '';
+    if (!remotePath || remotePath === '/' || seen.has(remotePath)) continue;
+
+    const ext = path.posix.extname(remotePath).toLowerCase();
+    if (ext && !IMAGE_EXTENSIONS.has(ext)) continue;
+
+    seen.add(remotePath);
+    const name = (nameMatch && nameMatch[1].trim()) || path.posix.basename(remotePath);
+    const modifiedSec = modMatch ? parseInt(modMatch[1], 10) : 0;
+    const size = sizeMatch ? parseInt(sizeMatch[1], 10) : 0;
+
+    photos.push({
+      name,
+      path: remotePath,
+      size: Number.isNaN(size) ? 0 : size,
+      timestamp: Number.isNaN(modifiedSec) ? 0 : modifiedSec * 1000,
+      extension: ext,
+    });
+    if (photos.length >= limit) break;
+  }
+
+  return photos;
+}
+
 class FileTransferManager extends EventEmitter {
   constructor(adbManager) {
     super();
     this.adb = adbManager;
     this.activeTransfers = new Map();
     this.dragCacheDir = path.join(os.tmpdir(), 'axiom-drag-cache');
+    this.photoCacheDir = path.join(os.tmpdir(), 'axiom-photo-cache');
+    this._cachedByRemote = new Map(); // remotePath -> localPath
   }
 
   async listDirectory(serial, remotePath = '/sdcard') {
@@ -192,6 +251,8 @@ class FileTransferManager extends EventEmitter {
             this._emitTransfer(rec);
           },
         });
+        // Trigger Android MediaStore scan so pushed photos/videos show up immediately in Gallery & apps
+        this.scanMediaFile(serial, remoteDest).catch(() => {});
         rec.status = 'completed';
         rec.percent = 100;
         rec.stage = `Saved to ${destDir}`;
@@ -295,8 +356,111 @@ class FileTransferManager extends EventEmitter {
     }
   }
 
+  async scanMediaFile(serial, remotePath) {
+    const clean = normalizeRemotePath(remotePath);
+    const ext = path.posix.extname(clean).toLowerCase();
+    // Always scan media files or folders (directories may contain photos/videos)
+    if (ext && !MEDIA_EXTENSIONS.has(ext)) return false;
+    const escaped = escapeShellArg(clean);
+    const fileUri = escapeShellArg(`file://${clean}`);
+    const cmd = `content call --uri content://media --method scan_file --arg ${escaped} >/dev/null 2>&1 || am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${fileUri} >/dev/null 2>&1`;
+    try {
+      await this.adb.shell(serial, cmd, 5000);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async pushBuffer(serial, filename, dataBuffer, targetFolder = '/sdcard/Download') {
+    const safeName = String(filename || `drop-${Date.now()}.png`).replace(/[<>:"/\\|?*]/g, '_');
+    const stageDir = path.join(this.dragCacheDir, 'upload-' + crypto.randomBytes(4).toString('hex'));
+    fs.mkdirSync(stageDir, { recursive: true });
+    const tempFile = path.join(stageDir, safeName);
+    fs.writeFileSync(tempFile, Buffer.from(dataBuffer));
+    try {
+      return await this.pushItems(serial, [tempFile], targetFolder);
+    } finally {
+      try {
+        fs.rmSync(stageDir, { recursive: true, force: true });
+      } catch (_) {}
+    }
+  }
+
+  async listRecentPhotos(serial, limit = 30) {
+    // Primary: Android MediaStore query (exact Gallery order, includes Camera/Screenshots/Downloads/WhatsApp)
+    try {
+      const cmd =
+        'content query --uri content://media/external/images/media --projection _data:_display_name:date_modified:_size --sort "date_modified DESC" 2>/dev/null';
+      const stdout = await this.adb.shell(serial, cmd, 10000);
+      const parsed = parseMediaStorePhotos(stdout, limit);
+      if (parsed.length > 0) {
+        return parsed;
+      }
+    } catch (_) {}
+
+    // Fallback: scan common image directories via ls -la
+    const dirs = [
+      '/sdcard/DCIM/Camera',
+      '/sdcard/DCIM/Screenshots',
+      '/sdcard/Pictures/Screenshots',
+      '/sdcard/Pictures',
+      '/sdcard/Download',
+    ];
+    const collected = [];
+    const seen = new Set();
+    for (const dir of dirs) {
+      try {
+        const res = await this.listDirectory(serial, dir);
+        for (const entry of res.entries || []) {
+          if (!entry.isDir && IMAGE_EXTENSIONS.has(entry.extension) && !seen.has(entry.path)) {
+            seen.add(entry.path);
+            collected.push({
+              name: entry.name,
+              path: entry.path,
+              size: entry.size,
+              timestamp: entry.timestamp,
+              extension: entry.extension,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+    collected.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    return collected.slice(0, limit);
+  }
+
+  getCachedLocalPath(remotePath) {
+    const clean = normalizeRemotePath(remotePath);
+    const existing = this._cachedByRemote.get(clean);
+    if (existing && fs.existsSync(existing)) {
+      return existing;
+    }
+    return null;
+  }
+
+  async ensurePhotoCached(serial, remotePath) {
+    const clean = normalizeRemotePath(remotePath);
+    const existing = this.getCachedLocalPath(clean);
+    if (existing) return existing;
+
+    const baseName = path.posix.basename(clean).replace(/[<>:"/\\|?*]/g, '_');
+    const hash = crypto.createHash('sha1').update(clean).digest('hex').slice(0, 10);
+    const dir = path.join(this.photoCacheDir, hash);
+    fs.mkdirSync(dir, { recursive: true });
+    const localPath = path.join(dir, baseName);
+
+    await this.adb.pull(serial, clean, localPath, {});
+    this._cachedByRemote.set(clean, localPath);
+    return localPath;
+  }
+
   async pullToDragCache(serial, remotePath) {
     const cleanRemote = normalizeRemotePath(remotePath);
+    const existing = this.getCachedLocalPath(cleanRemote);
+    if (existing) {
+      return existing;
+    }
     const baseName = path.posix.basename(cleanRemote);
     // Sanitize Windows-illegal filename chars for local temp cache
     const safeName = baseName.replace(/[<>:"/\\|?*]/g, '_');
@@ -308,21 +472,26 @@ class FileTransferManager extends EventEmitter {
     if (!res.ok) {
       throw new Error(res.error || 'Failed to prepare file for drag');
     }
+    this._cachedByRemote.set(cleanRemote, cachedPath);
     return cachedPath;
   }
 
   cleanupDragCache() {
-    try {
-      if (fs.existsSync(this.dragCacheDir)) {
-        fs.rmSync(this.dragCacheDir, { recursive: true, force: true });
-      }
-    } catch (_) {}
+    this._cachedByRemote.clear();
+    for (const dir of [this.dragCacheDir, this.photoCacheDir]) {
+      try {
+        if (fs.existsSync(dir)) {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      } catch (_) {}
+    }
   }
 }
 
 module.exports = {
   FileTransferManager,
   parseLsOutput,
+  parseMediaStorePhotos,
   normalizeRemotePath,
   joinRemotePath,
 };

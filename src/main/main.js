@@ -129,6 +129,20 @@ function getDragIcon() {
   );
 }
 
+function getDragIconForFile(localPath) {
+  if (localPath && /\.(png|jpe?g|webp|bmp|gif)$/i.test(localPath)) {
+    try {
+      const img = nativeImage.createFromPath(localPath);
+      if (img && !img.isEmpty()) {
+        const size = img.getSize();
+        const scale = size.width >= size.height ? { width: 64 } : { height: 64 };
+        return img.resize(scale);
+      }
+    } catch (_) {}
+  }
+  return getDragIcon();
+}
+
 function getDisplayWorkAreaForRect(rect) {
   try {
     const disp = rect
@@ -1199,6 +1213,72 @@ function registerServicesAndIpc() {
     }
   });
 
+  ipcMain.handle('files:push-buffer', async (_event, { filename, data, targetFolder }) => {
+    const serial = activeSessionInfo.serial;
+    if (!serial) return { ok: false, error: 'Connect a device before transferring files.' };
+    const folder = targetFolder || settingsStore.get('pushFolder') || '/sdcard/Download';
+    try {
+      const results = await fileManager.pushBuffer(serial, filename, data, folder);
+      return { ok: true, results };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('files:recent-photos', async (_event, limit) => {
+    const serial = activeSessionInfo.serial;
+    if (!serial) return { ok: false, error: 'Connect a device to view phone photos.' };
+    try {
+      const photos = await fileManager.listRecentPhotos(serial, Number(limit) || 30);
+      return { ok: true, photos };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('files:photo-thumb', async (_event, remotePath) => {
+    const serial = activeSessionInfo.serial;
+    if (!serial) return { ok: false, error: 'Not connected.' };
+    try {
+      const localPath = await fileManager.ensurePhotoCached(serial, remotePath);
+      const img = nativeImage.createFromPath(localPath);
+      if (img && !img.isEmpty()) {
+        const resized = img.resize({ width: 150 });
+        return { ok: true, dataUrl: resized.toDataURL(), cached: true };
+      }
+      return { ok: true, dataUrl: '', cached: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('files:prefetch', async (_event, remotePath) => {
+    const serial = activeSessionInfo.serial;
+    if (!serial) return { ok: false };
+    try {
+      await fileManager.ensurePhotoCached(serial, remotePath);
+      return { ok: true };
+    } catch (_) {
+      return { ok: false };
+    }
+  });
+
+  ipcMain.handle('files:copy-image', async (_event, remotePath) => {
+    const serial = activeSessionInfo.serial;
+    if (!serial) return { ok: false, error: 'Connect a device first.' };
+    try {
+      const localPath = await fileManager.ensurePhotoCached(serial, remotePath);
+      const img = nativeImage.createFromPath(localPath);
+      if (!img || img.isEmpty()) {
+        return { ok: false, error: 'Could not decode image for clipboard.' };
+      }
+      clipboard.writeImage(img);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
   ipcMain.handle('files:install-apk', async (_event, localPath) => {
     const serial = activeSessionInfo.serial;
     if (!serial) return { ok: false, error: 'Connect a device before installing APKs.' };
@@ -1240,6 +1320,24 @@ function registerServicesAndIpc() {
     }
   });
 
+  // Synchronous instant drag-out when file is already cached locally (zero delay for Windows OLE DoDragDrop!)
+  ipcMain.on('files:drag-out-sync', (event, remotePath) => {
+    const cachedPath = fileManager.getCachedLocalPath(remotePath);
+    if (!cachedPath) {
+      event.returnValue = { ok: false, needsPull: true };
+      return;
+    }
+    try {
+      event.sender.startDrag({
+        file: cachedPath,
+        icon: getDragIconForFile(cachedPath),
+      });
+      event.returnValue = { ok: true, localPath: cachedPath };
+    } catch (err) {
+      event.returnValue = { ok: false, error: err.message };
+    }
+  });
+
   ipcMain.handle('files:drag-out', async (event, remotePath) => {
     const serial = activeSessionInfo.serial;
     if (!serial) return { ok: false, error: 'Connect a device first.' };
@@ -1247,7 +1345,7 @@ function registerServicesAndIpc() {
       const cachedPath = await fileManager.pullToDragCache(serial, remotePath);
       event.sender.startDrag({
         file: cachedPath,
-        icon: getDragIcon(),
+        icon: getDragIconForFile(cachedPath),
       });
       return { ok: true, localPath: cachedPath };
     } catch (err) {
